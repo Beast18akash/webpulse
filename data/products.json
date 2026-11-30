@@ -1,0 +1,92 @@
+[
+  {
+    "id": "smartphone",
+    "name": "Android Smartphone 128GB",
+    "price": 14999,
+    "category": "Electronics",
+    "description": "A reliable 128GB smartphone with a bright display and all-day battery life.",
+    "hdImage": "/products/smartphone-hd.svg",
+    "liteImage": "/products/smartphone-lite.svg"
+  },
+  {
+    "id": "wireless-earbuds",
+    "name": "Wireless Earbuds with Mic",
+    "price": 1799,
+    "category": "Electronics",
+    "description": "Comfortable wireless earbuds with a built-in microphone and charging case.",
+    "hdImage": "/products/wireless-earbuds-hd.svg",
+    "liteImage": "/products/wireless-earbuds-lite.svg"
+  },
+  {
+    "id": "bluetooth-speaker",
+    "name": "Portable Bluetooth Speaker",
+    "price": 2499,
+    "category": "Electronics",
+    "description": "A compact Bluetooth speaker for clear music at home or on the go.",
+    "hdImage": "/products/bluetooth-speaker-hd.svg",
+    "liteImage": "/products/bluetooth-speaker-lite.svg"
+  },
+  {
+    "id": "power-bank",
+    "name": "20000mAh Power Bank",
+    "price": 1899,
+    "category": "Electronics",
+    "description": "A high-capacity power bank with dual USB output for everyday charging.",
+    "hdImage": "/products/power-bank-hd.svg",
+    "liteImage": "/products/power-bank-lite.svg"
+  },
+  {
+    "id": "smart-watch",
+    "name": "Fitness Smart Watch",
+    "price": 3299,
+    "category": "Electronics",
+    "description": "Track daily activity, workouts and notifications from your wrist.",
+    "hdImage": "/products/smart-watch-hd.svg",
+    "liteImage": "/products/smart-watch-lite.svg"
+  },
+  {
+    "id": "basmati-rice",
+    "name": "Premium Basmati Rice 5kg",
+    "price": 649,
+    "category": "Grocery",
+    "description": "Long-grain aged basmati rice with a fragrant aroma, ideal for biryani and pulao.",
+    "hdImage": "/products/basmati-rice-hd.svg",
+    "liteImage": "/products/basmati-rice-lite.svg"
+  },
+  {
+    "id": "whole-wheat-atta",
+    "name": "Whole Wheat Atta 5kg",
+    "price": 279,
+    "category": "Grocery",
+    "description": "Stone-ground whole wheat flour for soft rotis and everyday meals.",
+    "hdImage": "/products/whole-wheat-atta-hd.svg",
+    "liteImage": "/products/whole-wheat-atta-lite.svg"
+  },
+  {
+    "id": "sunflower-oil",
+    "name": "Sunflower Cooking Oil 1L",
+    "price": 159,
+    "category": "Grocery",
+    "description": "Light, versatile sunflower oil for cooking and frying.",
+    "hdImage": "/products/sunflower-oil-hd.svg",
+    "liteImage": "/products/sunflower-oil-lite.svg"
+  },
+  {
+    "id": "assam-tea",
+    "name": "Assam CTC Tea 500g",
+    "price": 245,
+    "category": "Grocery",
+    "description": "Strong, full-bodied Assam tea leaves for a rich morning cup.",
+    "hdImage": "/products/assam-tea-hd.svg",
+    "liteImage": "/products/assam-tea-lite.svg"
+  },
+  {
+    "id": "digestive-biscuits",
+    "name": "Digestive Biscuits 400g",
+    "price": 95,
+    "category": "Grocery",
+    "description": "Crunchy whole-wheat digestive biscuits for tea breaks and snacks.",
+    "hdImage": "/products/digestive-biscuits-hd.svg",
+    "liteImage": "/products/digestive-biscuits-lite.svg"
+  }
+]
