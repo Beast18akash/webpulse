@@ -119,7 +119,7 @@ export function ProductGrid({ products }: { products: Product[] }) {
                     {inr.format(product.price)}
                   </p>
                   <button
-                    aria-label={`Add ${product.name} to cart`}
+                    aria-label={`Add to cart: ${product.name}`}
                     className="mt-3 min-h-10 w-full rounded-xl bg-stone-900 px-2 text-xs font-semibold text-white transition hover:bg-indigo-700 active:scale-[0.98] sm:text-sm"
                     onClick={() => add(product.id)}
                     type="button"
