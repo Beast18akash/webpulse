@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>You are offline | PulseCart</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: system-ui, sans-serif;
+        background: #faf9f7;
+        color: #1c1917;
+      }
+      body {
+        box-sizing: border-box;
+        display: grid;
+        min-height: 100vh;
+        margin: 0;
+        padding: 1.5rem;
+        place-items: center;
+      }
+      main {
+        width: min(100%, 28rem);
+        padding: 2rem;
+        border: 1px solid #e7e5e4;
+        border-radius: 1rem;
+        background: white;
+        text-align: center;
+      }
+      h1 { margin-top: 0; font-size: 1.5rem; }
+      p { color: #44403c; line-height: 1.6; }
+      button, a {
+        display: inline-block;
+        margin: 0.5rem;
+        color: #3730a3;
+        font: inherit;
+      }
+      button { padding: 0.65rem 1rem; cursor: pointer; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You are offline</h1>
+      <p>You are offline. This page is not saved yet. We will open it when you are back online.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+      <a href="/">Go to the homepage</a>
+    </main>
+  </body>
+</html>

@@ -6,6 +6,7 @@ import { Navbar } from "@/components/Navbar";
 import { NetworkHudBanner } from "@/components/NetworkHudBanner";
 import { ProductImage } from "@/components/ProductGrid";
 import { ResourceManager } from "@/components/ResourceManager";
+import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
 import { getProduct, getProducts } from "@/lib/products";
 
 const inr = new Intl.NumberFormat("en-IN", {
@@ -34,6 +35,7 @@ export default async function ProductPage({
       <BackgroundPoll />
       <Navbar />
       <NetworkHudBanner />
+      <ServiceWorkerRegister />
       <ResourceManager />
       <main className="min-h-[calc(100vh-4rem)] bg-[#faf9f7] px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
         <div className="mx-auto max-w-6xl">
