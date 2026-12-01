@@ -8,7 +8,8 @@ import {
   subscribe,
 } from "@/lib/resourceManager";
 import { useNetworkState } from "@/lib/useNetworkState";
-import { useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { getQueue } from "@/lib/queueClient";
 
 const riskStyles = {
   LOW: "bg-emerald-100 text-emerald-800",
@@ -61,6 +62,7 @@ function Sparkline({ samples }: { samples: Array<number | null> }) {
 
 function ActiveNetworkHudBanner() {
   const state = useNetworkState();
+  const [queuedOrderCount, setQueuedOrderCount] = useState(0);
   const resourceState = useSyncExternalStore(
     subscribe,
     getState,
@@ -69,6 +71,41 @@ function ActiveNetworkHudBanner() {
   const connectionLabel =
     state.connection?.effectiveType?.toUpperCase() ?? "Unavailable";
   const actions = [...resourceState.actions].reverse();
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe = () => {};
+    void getQueue()
+      .then((queue) => {
+        if (!active || !queue) {
+          return;
+        }
+        const refresh = () => {
+          void queue
+            .list()
+            .then((orders) => {
+              if (active) {
+                setQueuedOrderCount(
+                  orders.filter((order) => order.status === "queued").length,
+                );
+              }
+            })
+            .catch((error: unknown) => {
+              console.error("Could not count offline orders.", error);
+            });
+        };
+        unsubscribe = queue.subscribe(refresh);
+        refresh();
+      })
+      .catch((error: unknown) => {
+        console.error("Could not initialize the offline order count.", error);
+      });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
 
   return (
     <section
@@ -138,6 +175,15 @@ function ActiveNetworkHudBanner() {
             <p className="mt-1 text-stone-600">None yet</p>
           )}
         </div>
+
+        {queuedOrderCount > 0 && (
+          <p
+            aria-live="polite"
+            className="mt-2 text-xs font-semibold text-amber-800"
+          >
+            Orders waiting to sync: {queuedOrderCount}
+          </p>
+        )}
       </div>
     </section>
   );

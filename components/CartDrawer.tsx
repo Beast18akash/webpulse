@@ -2,8 +2,12 @@
 
 import { useRef, useState } from "react";
 import { apiFetch } from "@/lib/api";
+import { SMART_MODE } from "@/lib/config";
+import { describeCheckoutResult } from "@/lib/checkoutUi";
+import { getQueue } from "@/lib/queueClient";
 import { useCart } from "@/components/CartProvider";
 import type { CartItem } from "@/components/CartProvider";
+import { OfflineOrders } from "@/components/OfflineOrders";
 import productsData from "@/data/products.json";
 
 type StoreProduct = {
@@ -44,6 +48,11 @@ export function CartDrawer({
   const [checkingOut, setCheckingOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<string | null>(null);
+  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(
+    null,
+  );
+  const [confirmationIdLabel, setConfirmationIdLabel] = useState("Confirmation");
+  const [queueNotice, setQueueNotice] = useState<string | null>(null);
   const pendingAttempt = useRef<CheckoutAttempt | null>(null);
 
   async function checkout() {
@@ -57,8 +66,37 @@ export function CartDrawer({
 
     setCheckingOut(true);
     setError(null);
+    setQueueNotice(null);
 
     try {
+      if (SMART_MODE) {
+        const queue = await getQueue();
+        if (!queue) {
+          throw new Error("Offline checkout is unavailable in this browser.");
+        }
+
+        const result = await queue.submitOrder(pendingAttempt.current);
+        const description = describeCheckoutResult(result);
+        if (description.cartAction === "clear") {
+          clear();
+          pendingAttempt.current = null;
+          setConfirmation(result.order.orderId);
+          setConfirmationMessage(description.message);
+          setConfirmationIdLabel("Order ID");
+          return;
+        }
+
+        if (result.kind === "server-error") {
+          setError(description.message);
+        } else if (result.kind === "rejected") {
+          pendingAttempt.current = null;
+          setError(description.message);
+        } else {
+          setQueueNotice(description.message);
+        }
+        return;
+      }
+
       const response = await apiFetch("/api/checkout", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -83,6 +121,8 @@ export function CartDrawer({
       clear();
       pendingAttempt.current = null;
       setConfirmation(result.orderId);
+      setConfirmationMessage("Order confirmed");
+      setConfirmationIdLabel("Confirmation");
     } catch (checkoutError) {
       setError(
         checkoutError instanceof Error
@@ -128,13 +168,29 @@ export function CartDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-7">
+          {queueNotice && (
+            <p
+              aria-live="polite"
+              className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900"
+              role="status"
+            >
+              {queueNotice}
+            </p>
+          )}
           {confirmation ? (
             <div className="rounded-2xl bg-emerald-50 p-5 text-emerald-950">
-              <p className="font-semibold">Order confirmed</p>
-              <p className="mt-2 text-sm">Confirmation: {confirmation}</p>
+              <p className="font-semibold">
+                {confirmationMessage ?? "Order confirmed"}
+              </p>
+              <p className="mt-2 text-sm">
+                {confirmationIdLabel}: {confirmation}
+              </p>
               <button
                 className="mt-5 text-sm font-semibold text-emerald-800 underline underline-offset-4"
-                onClick={() => setConfirmation(null)}
+                onClick={() => {
+                  setConfirmation(null);
+                  setConfirmationMessage(null);
+                }}
                 type="button"
               >
                 Continue shopping
@@ -200,6 +256,7 @@ export function CartDrawer({
               })}
             </ul>
           )}
+          {SMART_MODE && <OfflineOrders />}
         </div>
 
         {!confirmation && items.length > 0 && (

@@ -4,6 +4,7 @@ import { BackgroundPoll } from "@/components/BackgroundPoll";
 import { CartProvider, ProductPurchaseControls } from "@/components/CartProvider";
 import { Navbar } from "@/components/Navbar";
 import { NetworkHudBanner } from "@/components/NetworkHudBanner";
+import { OfflineQueueRunner } from "@/components/OfflineQueueRunner";
 import { ProductImage } from "@/components/ProductGrid";
 import { ResourceManager } from "@/components/ResourceManager";
 import { ServiceWorkerRegister } from "@/components/ServiceWorkerRegister";
@@ -35,6 +36,7 @@ export default async function ProductPage({
       <BackgroundPoll />
       <Navbar />
       <NetworkHudBanner />
+      <OfflineQueueRunner />
       <ServiceWorkerRegister />
       <ResourceManager />
       <main className="min-h-[calc(100vh-4rem)] bg-[#faf9f7] px-4 py-8 sm:px-6 sm:py-12 lg:px-8">
