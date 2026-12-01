@@ -101,7 +101,8 @@ export function wrapFetch(metrics: Metrics, fetchFn: typeof fetch): typeof fetch
         if (!response.ok) {
           state.failedRequestCount += 1;
         }
-        state.byteCount += (await response.clone().arrayBuffer()).byteLength;
+        const responseBytes = (await response.clone().arrayBuffer()).byteLength;
+        state.byteCount += responseBytes;
       }
       return response;
     } catch (error) {

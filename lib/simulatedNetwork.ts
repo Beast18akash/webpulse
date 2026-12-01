@@ -11,6 +11,10 @@ export type FetchFunction = (
   input: RequestInfo | URL,
   init?: RequestInit,
 ) => Promise<Response>;
+export type SimulatedSleep = (
+  milliseconds: number,
+  signal?: AbortSignal | null,
+) => Promise<void>;
 
 const TIMELINE_DURATION_MS = 15_000;
 const FOUR_G_LATENCY_MS = 50;
@@ -103,10 +107,42 @@ function throwIfAborted(signal: AbortSignal | null | undefined): void {
 function wait(
   milliseconds: number,
   signal: AbortSignal | null | undefined,
+  sleep?: SimulatedSleep,
 ): Promise<void> {
   throwIfAborted(signal);
   if (milliseconds <= 0) {
     return Promise.resolve();
+  }
+
+  if (sleep) {
+    return new Promise((resolve, reject) => {
+      const cleanup = () => signal?.removeEventListener("abort", onAbort);
+      const onAbort = () => {
+        cleanup();
+        reject(abortError());
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      Promise.resolve(sleep(milliseconds, signal)).then(
+        () => {
+          cleanup();
+          try {
+            throwIfAborted(signal);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+        (error: unknown) => {
+          cleanup();
+          reject(error);
+        },
+      );
+
+      if (signal?.aborted) {
+        onAbort();
+      }
+    });
   }
 
   return new Promise((resolve, reject) => {
@@ -132,6 +168,7 @@ export function createSimulatedFetch(
   baseFetch: FetchFunction,
   getTime: () => number,
   seed: number,
+  sleep?: SimulatedSleep,
 ): FetchFunction {
   const random = createSeededRandom(seed);
 
@@ -147,7 +184,7 @@ export function createSimulatedFetch(
       throw new TypeError("Failed to fetch");
     }
 
-    await wait(condition.latencyMs, signal);
+    await wait(condition.latencyMs, signal, sleep);
     throwIfAborted(signal);
     if (random() < condition.failureRate) {
       throw new TypeError("Failed to fetch");
@@ -158,7 +195,7 @@ export function createSimulatedFetch(
     const responseBytes = (await response.clone().arrayBuffer()).byteLength;
     const sizeDelay = (responseBytes * 8) / condition.bandwidthKbps;
     if (sizeDelay > 0) {
-      await wait(sizeDelay, signal);
+      await wait(sizeDelay, signal, sleep);
     }
     throwIfAborted(signal);
 

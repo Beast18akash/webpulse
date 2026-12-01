@@ -81,7 +81,11 @@ export function CartDrawer({
           clear();
           pendingAttempt.current = null;
           setConfirmation(result.order.orderId);
-          setConfirmationMessage(description.message);
+          setConfirmationMessage(
+            result.kind === "queued"
+              ? "Saved offline. We will send it when your signal returns."
+              : description.message,
+          );
           setConfirmationIdLabel("Order ID");
           return;
         }
