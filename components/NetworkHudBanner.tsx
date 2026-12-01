@@ -114,7 +114,7 @@ function ActiveNetworkHudBanner() {
 
         <div className="mt-2 flex items-center gap-2 border-t border-stone-100 pt-2 text-[11px]">
           <span className="font-semibold text-stone-500">Actions taken</span>
-          <span className="text-stone-400">None yet</span>
+          <span className="text-stone-600">None yet</span>
         </div>
       </div>
     </section>
