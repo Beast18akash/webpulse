@@ -40,20 +40,23 @@ export type QueueDependencies = {
   };
   document?: Pick<Document, "addEventListener" | "removeEventListener" | "hidden">;
   timeoutMs?: number;
+  locks?: Pick<LockManager, "request"> | null;
 };
 
-export type FailureKind = "network" | "server";
+export type FailureKind = "network" | "server" | "rejected";
 
 export type SubmitResult =
   | { kind: "synced"; order: OfflineOrder }
   | { kind: "queued"; order: OfflineOrder }
   | { kind: "server-error"; retryable: true; order: OfflineOrder }
+  | { kind: "rejected"; order: OfflineOrder }
   | { kind: "needs-confirmation"; order: OfflineOrder };
 
 export type RetryResult =
   | { kind: "synced"; order: OfflineOrder }
   | { kind: "network-error"; order: OfflineOrder }
-  | { kind: "server-error"; retryable: true; order: OfflineOrder };
+  | { kind: "server-error"; retryable: true; order: OfflineOrder }
+  | { kind: "rejected"; order: OfflineOrder };
 
 export type OfflineQueue = {
   enqueue: (order: NewOrder) => Promise<OfflineOrder>;
@@ -72,6 +75,7 @@ const STORE_PREFIX = "pulsecart-order:";
 const MAX_RETRIES = 3;
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
 const ORDER_MAX_AGE_MS = 48 * 60 * 60 * 1000;
+const SYNCED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const REQUEST_TIMEOUT_MS = 12_000;
 const PING_INTERVAL_MS = 5000;
 
@@ -190,8 +194,15 @@ export function createOfflineQueue(
   const documentTarget =
     dependencies.document ??
     (typeof document === "undefined" ? undefined : document);
+  const locks =
+    dependencies.locks === undefined
+      ? typeof navigator === "undefined"
+        ? undefined
+        : navigator.locks
+      : dependencies.locks;
 
   const listeners = new Set<() => void>();
+  const sendingOrderIds = new Set<string>();
   let flushPromise: Promise<void> | null = null;
   let detachTriggers: (() => void) | null = null;
 
@@ -230,6 +241,14 @@ export function createOfflineQueue(
     errorOrResponse: unknown,
   ): Promise<FailureKind> {
     if (isResponse(errorOrResponse)) {
+      if (
+        errorOrResponse.status >= 400 &&
+        errorOrResponse.status < 500 &&
+        errorOrResponse.status !== 408 &&
+        errorOrResponse.status !== 429
+      ) {
+        return "rejected";
+      }
       return "server";
     }
     if (errorOrResponse instanceof TypeError || !isOnline()) {
@@ -255,8 +274,6 @@ export function createOfflineQueue(
       attempts: order.attempts + 1,
       lastError: undefined,
     };
-    await saveOrder(sendingOrder);
-
     const controller = new AbortController();
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
@@ -268,7 +285,9 @@ export function createOfflineQueue(
       }, timeoutMs);
     });
 
+    sendingOrderIds.add(order.orderId);
     try {
+      await saveOrder(sendingOrder);
       const response = await Promise.race([
         sendFn(sendingOrder, controller.signal),
         timeout,
@@ -307,6 +326,7 @@ export function createOfflineQueue(
       if (timeoutId !== undefined) {
         clearTimeout(timeoutId);
       }
+      sendingOrderIds.delete(order.orderId);
     }
   }
 
@@ -346,9 +366,13 @@ export function createOfflineQueue(
       status: result.failure === "network" ? "queued" : "failed",
     };
     await saveOrder(savedOrder);
-    return result.failure === "network"
-      ? { kind: "queued", order: savedOrder }
-      : { kind: "server-error", retryable: true, order: savedOrder };
+    if (result.failure === "network") {
+      return { kind: "queued", order: savedOrder };
+    }
+    if (result.failure === "rejected") {
+      return { kind: "rejected", order: savedOrder };
+    }
+    return { kind: "server-error", retryable: true, order: savedOrder };
   }
 
   async function sendWithRetry(
@@ -375,6 +399,10 @@ export function createOfflineQueue(
         const queuedOrder = await saveOrder({ ...order, status: "queued" });
         return { kind: "network-error", order: queuedOrder };
       }
+      if (result.failure === "rejected") {
+        const rejectedOrder = await saveOrder({ ...order, status: "failed" });
+        return { kind: "rejected", order: rejectedOrder };
+      }
 
       if (retry < MAX_RETRIES) {
         await sleep(RETRY_DELAYS_MS[retry]);
@@ -386,6 +414,19 @@ export function createOfflineQueue(
   }
 
   async function flushQueued(): Promise<void> {
+    const storedOrders = await list();
+    for (const order of storedOrders) {
+      if (order.status === "sending" && !sendingOrderIds.has(order.orderId)) {
+        await saveOrder({ ...order, status: "queued" });
+      } else if (
+        order.status === "synced" &&
+        now() - (order.syncedAt ?? order.createdAt) > SYNCED_MAX_AGE_MS
+      ) {
+        await store.del(orderKey(order.orderId));
+        notify();
+      }
+    }
+
     if (!isOnline()) {
       return;
     }
@@ -411,7 +452,14 @@ export function createOfflineQueue(
       return flushPromise;
     }
 
-    flushPromise = flushQueued().finally(() => {
+    const flushWork = locks
+      ? locks.request("pulsecart-flush", { ifAvailable: true }, async (lock) => {
+          if (lock) {
+            await flushQueued();
+          }
+        })
+      : Promise.resolve();
+    flushPromise = Promise.resolve(flushWork).finally(() => {
       flushPromise = null;
     });
     return flushPromise;
@@ -457,6 +505,13 @@ export function createOfflineQueue(
       }
     };
     const handleSuccessfulPing = async () => {
+      const queuedOrders = (await list()).some(
+        (order) => order.status === "queued",
+      );
+      if (!queuedOrders) {
+        return;
+      }
+
       try {
         if (await pingFn()) {
           flushSafely();
@@ -474,7 +529,9 @@ export function createOfflineQueue(
     const setIntervalFn = windowTarget?.setInterval ?? setInterval;
     const clearIntervalFn = windowTarget?.clearInterval ?? clearInterval;
     const pingInterval = setIntervalFn(() => {
-      void handleSuccessfulPing();
+      void handleSuccessfulPing().catch((error: unknown) => {
+        console.error("Could not check for queued orders.", error);
+      });
     }, PING_INTERVAL_MS);
 
     let attached = true;

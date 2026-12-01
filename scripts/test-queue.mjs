@@ -35,7 +35,14 @@ function successfulResponse() {
 }
 
 function makeQueue(dependencies = {}) {
-  return createOfflineQueue({ now: () => 10_000, ...dependencies });
+  return createOfflineQueue({
+    now: () => 10_000,
+    locks: {
+      request: (_name, options, callback) =>
+        callback(options.ifAvailable ? { name: "test-lock" } : null),
+    },
+    ...dependencies,
+  });
 }
 
 test("enqueue is idempotent by order ID", async () => {
@@ -133,6 +140,81 @@ test("sendWithRetry uses exact backoff delays and one order ID", async () => {
   assert.deepEqual(waits, [1000, 2000, 4000]);
 });
 
+test("sendWithRetry retries HTTP 429 responses", async () => {
+  const waits = [];
+  let attempts = 0;
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    sendFn: async () => {
+      attempts += 1;
+      return new Response("too many requests", { status: 429 });
+    },
+    sleep: async (milliseconds) => waits.push(milliseconds),
+  });
+  const order = await queue.enqueue(newOrder("rate-limited"));
+
+  const result = await queue.sendWithRetry(order);
+
+  assert.equal(result.kind, "server-error");
+  assert.equal(attempts, 4);
+  assert.deepEqual(waits, [1000, 2000, 4000]);
+});
+
+test("sendWithRetry retries HTTP 408 responses", async () => {
+  const waits = [];
+  let attempts = 0;
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    sendFn: async () => {
+      attempts += 1;
+      return new Response("request timeout", { status: 408 });
+    },
+    sleep: async (milliseconds) => waits.push(milliseconds),
+  });
+  const order = await queue.enqueue(newOrder("request-timeout"));
+
+  const result = await queue.sendWithRetry(order);
+
+  assert.equal(result.kind, "server-error");
+  assert.equal(attempts, 4);
+  assert.deepEqual(waits, [1000, 2000, 4000]);
+});
+
+test("HTTP 400 is rejected once without retry or backoff", async () => {
+  const waits = [];
+  let attempts = 0;
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    sendFn: async () => {
+      attempts += 1;
+      return new Response("invalid order", { status: 400 });
+    },
+    sleep: async (milliseconds) => waits.push(milliseconds),
+  });
+  const order = await queue.enqueue(newOrder("rejected"));
+
+  const result = await queue.sendWithRetry(order);
+
+  assert.equal(result.kind, "rejected");
+  assert.equal(result.order.status, "failed");
+  assert.match(result.order.lastError, /HTTP 400/);
+  assert.equal(attempts, 1);
+  assert.deepEqual(waits, []);
+});
+
+test("submitOrder returns rejected for HTTP 400", async () => {
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    sendFn: async () => new Response("invalid order", { status: 400 }),
+  });
+
+  const result = await queue.submitOrder(newOrder("submit-rejected"));
+
+  assert.equal(result.kind, "rejected");
+  assert.equal(result.order.status, "failed");
+  assert.match(result.order.lastError, /HTTP 400/);
+});
+
 test("overlapping flush calls send each order only once at a time", async () => {
   let sendCount = 0;
   let releaseSend;
@@ -162,6 +244,28 @@ test("overlapping flush calls send each order only once at a time", async () => 
   assert.ok((await queue.list()).every((order) => order.status === "synced"));
 });
 
+test("a fresh queue recovers a stuck sending order and sends it once", async () => {
+  const store = createMemoryStore();
+  store.records.set("pulsecart-order:stuck", {
+    ...newOrder("stuck"),
+    status: "sending",
+    attempts: 1,
+  });
+  let sends = 0;
+  const queue = makeQueue({
+    store,
+    sendFn: async () => {
+      sends += 1;
+      return successfulResponse();
+    },
+  });
+
+  await queue.flush();
+
+  assert.equal(sends, 1);
+  assert.equal((await queue.list())[0].status, "synced");
+});
+
 test("flush stops on a network failure and leaves later orders queued", async () => {
   const store = createMemoryStore();
   let sendCount = 0;
@@ -186,6 +290,31 @@ test("flush stops on a network failure and leaves later orders queued", async ()
   );
   assert.equal(orders[0].attempts, 1);
   assert.equal(orders[1].attempts, 0);
+});
+
+test("flush deletes synced orders older than 24 hours", async () => {
+  const store = createMemoryStore();
+  const now = 24 * 60 * 60 * 1000 + 5000;
+  store.records.set("pulsecart-order:old-synced", {
+    ...newOrder("old-synced", 1000),
+    status: "synced",
+    attempts: 1,
+    syncedAt: 1000,
+  });
+  store.records.set("pulsecart-order:recent-synced", {
+    ...newOrder("recent-synced"),
+    status: "synced",
+    attempts: 1,
+    syncedAt: now - 1000,
+  });
+  const queue = makeQueue({ store, now: () => now });
+
+  await queue.flush();
+
+  assert.deepEqual(
+    (await queue.list()).map((order) => order.orderId),
+    ["recent-synced"],
+  );
 });
 
 test("orders older than 48 hours require confirmation and can be discarded", async () => {
@@ -264,8 +393,83 @@ test("attachTriggers registers once and flushes on a successful ping", async () 
   assert.deepEqual(cleared, [intervals[0]]);
 });
 
+test("the periodic ping check skips an empty queue", async () => {
+  const windowTarget = makeTarget();
+  const documentTarget = makeTarget();
+  let pingCalls = 0;
+  windowTarget.setInterval = (callback, delay) => {
+    const interval = { callback, delay };
+    windowTarget.intervals.push(interval);
+    return interval;
+  };
+  windowTarget.clearInterval = () => {};
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    window: windowTarget,
+    document: documentTarget,
+    pingFn: async () => {
+      pingCalls += 1;
+      return true;
+    },
+  });
+
+  const detach = queue.attachTriggers();
+  windowTarget.intervals?.[0]?.callback();
+  await waitForAsyncWork();
+
+  assert.equal(pingCalls, 0);
+  detach();
+});
+
+test("flush skips silently when Web Locks are unavailable", async () => {
+  let sends = 0;
+  const queue = makeQueue({
+    store: createMemoryStore(),
+    locks: null,
+    sendFn: async () => {
+      sends += 1;
+      return successfulResponse();
+    },
+  });
+  await queue.enqueue(newOrder("no-lock-support"));
+
+  await queue.flush();
+
+  assert.equal(sends, 0);
+  assert.equal((await queue.list())[0].status, "queued");
+});
+
+test("flush runs only when the optional cross-tab lock is granted", async () => {
+  const store = createMemoryStore();
+  const requests = [];
+  let sends = 0;
+  const queue = makeQueue({
+    store,
+    locks: {
+      request: async (name, options, callback) => {
+        requests.push({ name, options });
+        return callback(null);
+      },
+    },
+    sendFn: async () => {
+      sends += 1;
+      return successfulResponse();
+    },
+  });
+  await queue.enqueue(newOrder("lock-protected"));
+
+  await queue.flush();
+
+  assert.deepEqual(requests, [
+    { name: "pulsecart-flush", options: { ifAvailable: true } },
+  ]);
+  assert.equal(sends, 0);
+  assert.equal((await queue.list())[0].status, "queued");
+});
+
 function makeTarget() {
   const listeners = new Map();
+  const intervals = [];
   return {
     addEventListener(type, listener) {
       const current = listeners.get(type) ?? new Set();
@@ -278,6 +482,7 @@ function makeTarget() {
     listenerCount(type) {
       return listeners.get(type)?.size ?? 0;
     },
+    intervals,
     dispatch(type) {
       for (const listener of listeners.get(type) ?? []) {
         listener(new Event(type));
