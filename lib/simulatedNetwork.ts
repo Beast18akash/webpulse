@@ -4,6 +4,7 @@ export type NetworkCondition = {
   state: NetworkState;
   latencyMs: number;
   failureRate: number;
+  bandwidthKbps: number;
 };
 
 export type FetchFunction = (
@@ -13,15 +14,17 @@ export type FetchFunction = (
 
 const TIMELINE_DURATION_MS = 15_000;
 const FOUR_G_LATENCY_MS = 50;
+const FOUR_G_BANDWIDTH_KBPS = 20_000;
 const WORSENING_START_MS = 3000;
 const WORSENING_STAGE_DURATION_MS = 750;
 const WORSENING_LATENCIES_MS = [95, 210, 480, 850];
+const WORSENING_BANDWIDTHS_KBPS = [8000, 4000, 1500, 600];
 const VERY_SLOW_START_MS = 6000;
 const VERY_SLOW_LATENCY_MS = 1500;
 const VERY_SLOW_FAILURE_RATE = 0.3;
+const VERY_SLOW_BANDWIDTH_KBPS = 150;
 const OFFLINE_START_MS = 9000;
 const RETURN_TO_4G_START_MS = 12_000;
-const RESPONSE_SIZE_DELAY_MS_PER_KIB = 4;
 
 export function getCondition(tMs: number): NetworkCondition {
   const time = Number.isFinite(tMs)
@@ -30,7 +33,12 @@ export function getCondition(tMs: number): NetworkCondition {
     : 0;
 
   if (time < WORSENING_START_MS) {
-    return { state: "4G", latencyMs: FOUR_G_LATENCY_MS, failureRate: 0 };
+    return {
+      state: "4G",
+      latencyMs: FOUR_G_LATENCY_MS,
+      failureRate: 0,
+      bandwidthKbps: FOUR_G_BANDWIDTH_KBPS,
+    };
   }
 
   if (time < VERY_SLOW_START_MS) {
@@ -42,6 +50,7 @@ export function getCondition(tMs: number): NetworkCondition {
       state: "WORSENING",
       latencyMs: WORSENING_LATENCIES_MS[stage],
       failureRate: 0,
+      bandwidthKbps: WORSENING_BANDWIDTHS_KBPS[stage],
     };
   }
 
@@ -50,14 +59,20 @@ export function getCondition(tMs: number): NetworkCondition {
       state: "VERY_SLOW",
       latencyMs: VERY_SLOW_LATENCY_MS,
       failureRate: VERY_SLOW_FAILURE_RATE,
+      bandwidthKbps: VERY_SLOW_BANDWIDTH_KBPS,
     };
   }
 
   if (time < RETURN_TO_4G_START_MS) {
-    return { state: "OFFLINE", latencyMs: 0, failureRate: 1 };
+    return { state: "OFFLINE", latencyMs: 0, failureRate: 1, bandwidthKbps: 0 };
   }
 
-  return { state: "4G", latencyMs: FOUR_G_LATENCY_MS, failureRate: 0 };
+  return {
+    state: "4G",
+    latencyMs: FOUR_G_LATENCY_MS,
+    failureRate: 0,
+    bandwidthKbps: FOUR_G_BANDWIDTH_KBPS,
+  };
 }
 
 function createSeededRandom(seed: number): () => number {
@@ -75,8 +90,42 @@ function createSeededRandom(seed: number): () => number {
   };
 }
 
-function wait(milliseconds: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+function abortError(): DOMException {
+  return new DOMException("The operation was aborted.", "AbortError");
+}
+
+function throwIfAborted(signal: AbortSignal | null | undefined): void {
+  if (signal?.aborted) {
+    throw abortError();
+  }
+}
+
+function wait(
+  milliseconds: number,
+  signal: AbortSignal | null | undefined,
+): Promise<void> {
+  throwIfAborted(signal);
+  if (milliseconds <= 0) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve, reject) => {
+    const cleanup = () => signal?.removeEventListener("abort", onAbort);
+    const onAbort = () => {
+      clearTimeout(timer);
+      cleanup();
+      reject(abortError());
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      resolve();
+    }, milliseconds);
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    if (signal?.aborted) {
+      onAbort();
+    }
+  });
 }
 
 export function createSimulatedFetch(
@@ -87,24 +136,31 @@ export function createSimulatedFetch(
   const random = createSeededRandom(seed);
 
   return async (input, init) => {
+    const request = typeof Request !== "undefined" && input instanceof Request
+      ? input
+      : undefined;
+    const signal = init?.signal !== undefined ? init.signal : request?.signal;
+    throwIfAborted(signal);
+
     const condition = getCondition(getTime());
     if (condition.state === "OFFLINE") {
       throw new TypeError("Failed to fetch");
     }
 
-    await wait(condition.latencyMs);
+    await wait(condition.latencyMs, signal);
+    throwIfAborted(signal);
     if (random() < condition.failureRate) {
       throw new TypeError("Failed to fetch");
     }
 
     const response = await baseFetch(input, init);
+    throwIfAborted(signal);
     const responseBytes = (await response.clone().arrayBuffer()).byteLength;
-    const sizeDelay = Math.ceil(
-      (responseBytes / 1024) * RESPONSE_SIZE_DELAY_MS_PER_KIB,
-    );
+    const sizeDelay = (responseBytes * 8) / condition.bandwidthKbps;
     if (sizeDelay > 0) {
-      await wait(sizeDelay);
+      await wait(sizeDelay, signal);
     }
+    throwIfAborted(signal);
 
     return response;
   };

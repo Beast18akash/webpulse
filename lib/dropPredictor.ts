@@ -26,7 +26,7 @@ const RISING_LATEST_MIN_MS = 150;
 const BAD_READINGS_TO_RAISE = 2;
 const GOOD_READINGS_TO_LOWER = 3;
 const RISK_CHANGE_COOLDOWN_MS = 6000;
-const SAMPLE_INTERVAL_MS = 2000;
+const DEFAULT_SAMPLE_INTERVAL_MS = 2000;
 const CRITICAL_LATENCY_THRESHOLD_MS = 1000;
 
 const RISK_LEVEL: Record<Risk, number> = {
@@ -34,6 +34,15 @@ const RISK_LEVEL: Record<Risk, number> = {
   MEDIUM: 1,
   HIGH: 2,
 };
+
+export function initialPredictorState(): PredictorState {
+  return {
+    risk: "LOW",
+    badStreak: 0,
+    goodStreak: 0,
+    lastChangeAt: Number.NEGATIVE_INFINITY,
+  };
+}
 
 function calculateEwma(readings: number[]): number {
   return readings.slice(1).reduce(
@@ -62,44 +71,55 @@ function calculateSlope(readings: number[]): number {
 }
 
 function describeRisk(
-  risk: Risk,
   readings: number[],
   ewma: number,
   slope: number,
   consecutiveTimeouts: number,
-): { reason: string; etaSeconds?: number } {
+  intervalMs: number,
+): string {
   const first = readings[0];
   const latest = readings[readings.length - 1];
-  const elapsedSeconds =
-    ((readings.length - 1) * SAMPLE_INTERVAL_MS) / 1000;
+  const elapsedSeconds = ((readings.length - 1) * intervalMs) / 1000;
 
-  let reason: string;
   if (consecutiveTimeouts >= HIGH_TIMEOUT_STREAK) {
-    reason = `${consecutiveTimeouts} consecutive network timeouts were detected.`;
-  } else if (
+    return `${consecutiveTimeouts} consecutive network timeouts were detected.`;
+  }
+
+  if (
     slope >= STRONG_RISING_SLOPE_MS_PER_SAMPLE &&
     latest > RISING_LATEST_MIN_MS
   ) {
     const factor = first > 0 ? latest / first : 0;
-    reason = `Latency rose ${factor.toFixed(1)}x from ${Math.round(first)} ms to ${Math.round(latest)} ms over the last ${elapsedSeconds} seconds.`;
-  } else if (ewma > HIGH_LATENCY_THRESHOLD_MS) {
-    reason = `Average latency is ${Math.round(ewma)} ms, above the ${HIGH_LATENCY_THRESHOLD_MS} ms high-risk threshold.`;
-  } else if (ewma >= MEDIUM_LATENCY_THRESHOLD_MS) {
-    reason = `Average latency is ${Math.round(ewma)} ms across the last ${readings.length} readings.`;
-  } else if (slope >= MODERATE_RISING_SLOPE_MS_PER_SAMPLE) {
-    reason = `Latency is rising by about ${Math.round(slope)} ms per reading (latest ${Math.round(latest)} ms).`;
-  } else {
-    reason = `Latency is steady around ${Math.round(ewma)} ms.`;
+    return `Latency rose ${factor.toFixed(1)}x from ${Math.round(first)} ms to ${Math.round(latest)} ms over the last ${elapsedSeconds} seconds.`;
   }
 
-  if (risk !== "HIGH" || slope <= 0) {
-    return { reason };
+  if (ewma > HIGH_LATENCY_THRESHOLD_MS) {
+    return `Average latency is ${Math.round(ewma)} ms, above the ${HIGH_LATENCY_THRESHOLD_MS} ms high-risk threshold.`;
+  }
+
+  if (ewma >= MEDIUM_LATENCY_THRESHOLD_MS) {
+    return `Average latency is ${Math.round(ewma)} ms across the last ${readings.length} readings.`;
+  }
+
+  if (slope >= MODERATE_RISING_SLOPE_MS_PER_SAMPLE) {
+    return `Latency is rising by about ${Math.round(slope)} ms per reading (latest ${Math.round(latest)} ms).`;
+  }
+
+  return `Latency is steady around ${Math.round(ewma)} ms.`;
+}
+
+function estimateEtaSeconds(
+  latest: number,
+  slope: number,
+  intervalMs: number,
+): number | undefined {
+  if (slope <= 0) {
+    return undefined;
   }
 
   const timeToCriticalMs =
-    ((CRITICAL_LATENCY_THRESHOLD_MS - latest) / slope) * SAMPLE_INTERVAL_MS;
-  const etaSeconds = Math.max(0, Math.ceil(timeToCriticalMs / 1000));
-  return { reason, etaSeconds };
+    ((CRITICAL_LATENCY_THRESHOLD_MS - latest) / slope) * intervalMs;
+  return Math.max(0, Math.ceil(timeToCriticalMs / 1000));
 }
 
 function classifyRisk(
@@ -133,6 +153,7 @@ export function predict(
   samples: Array<number | null>,
   prev: PredictorState,
   now: number,
+  intervalMs = DEFAULT_SAMPLE_INTERVAL_MS,
 ): Prediction {
   const recentSamples = samples.slice(-MAX_SAMPLES);
   if (recentSamples.length === 0) {
@@ -161,60 +182,71 @@ export function predict(
   const ewma = calculateEwma(readings);
   const slope = calculateSlope(readings);
   const observedRisk = classifyRisk(readings, ewma, slope, consecutiveTimeouts);
-  const description = describeRisk(
-    observedRisk,
+  const latestSample = recentSamples[recentSamples.length - 1];
+  const latestIsBad =
+    latestSample === null ||
+    (latestSample !== null && latestSample > MEDIUM_LATENCY_THRESHOLD_MS);
+  const latestIsGood =
+    latestSample !== null && latestSample < MEDIUM_LATENCY_THRESHOLD_MS;
+  let reason = describeRisk(
     readings,
     ewma,
     slope,
     consecutiveTimeouts,
+    intervalMs,
   );
 
   let risk = prev.risk;
   let badStreak = 0;
   let goodStreak = 0;
   let lastChangeAt = prev.lastChangeAt;
-  let reason = description.reason;
 
   if (RISK_LEVEL[observedRisk] > RISK_LEVEL[prev.risk]) {
-    badStreak = prev.badStreak + 1;
-    const cooldownFinished = now - prev.lastChangeAt >= RISK_CHANGE_COOLDOWN_MS;
-
-    if (badStreak >= BAD_READINGS_TO_RAISE && cooldownFinished) {
-      risk = observedRisk;
-      badStreak = 0;
-      lastChangeAt = now;
-    } else if (!cooldownFinished) {
-      const remainingSeconds = Math.ceil(
-        (RISK_CHANGE_COOLDOWN_MS - (now - prev.lastChangeAt)) / 1000,
-      );
-      reason += ` Risk changes are cooling down for ${remainingSeconds} more seconds.`;
-    } else {
-      reason += " Waiting for one more bad reading before raising risk.";
+    if (latestIsBad) {
+      badStreak = prev.badStreak + 1;
+      if (badStreak >= BAD_READINGS_TO_RAISE) {
+        risk = observedRisk;
+        badStreak = 0;
+        lastChangeAt = now;
+      } else {
+        reason += " Waiting for one more bad reading before raising risk.";
+      }
     }
   } else if (RISK_LEVEL[observedRisk] < RISK_LEVEL[prev.risk]) {
-    goodStreak = prev.goodStreak + 1;
-    const cooldownFinished = now - prev.lastChangeAt >= RISK_CHANGE_COOLDOWN_MS;
+    if (latestIsGood) {
+      goodStreak = prev.goodStreak + 1;
+      const cooldownFinished =
+        now - prev.lastChangeAt >= RISK_CHANGE_COOLDOWN_MS;
 
-    if (goodStreak >= GOOD_READINGS_TO_LOWER && cooldownFinished) {
-      risk = observedRisk;
-      goodStreak = 0;
-      lastChangeAt = now;
-    } else if (!cooldownFinished) {
-      const remainingSeconds = Math.ceil(
-        (RISK_CHANGE_COOLDOWN_MS - (now - prev.lastChangeAt)) / 1000,
-      );
-      reason += ` Risk changes are cooling down for ${remainingSeconds} more seconds.`;
-    } else {
-      reason += ` Recovery needs ${GOOD_READINGS_TO_LOWER - goodStreak} more good reading${GOOD_READINGS_TO_LOWER - goodStreak === 1 ? "" : "s"} before lowering risk.`;
+      if (goodStreak >= GOOD_READINGS_TO_LOWER && cooldownFinished) {
+        risk = observedRisk;
+        goodStreak = 0;
+        lastChangeAt = now;
+      } else if (!cooldownFinished) {
+        const remainingSeconds = Math.ceil(
+          (RISK_CHANGE_COOLDOWN_MS - (now - prev.lastChangeAt)) / 1000,
+        );
+        reason += ` Risk changes are cooling down for ${remainingSeconds} more seconds.`;
+      } else {
+        const readingsNeeded = GOOD_READINGS_TO_LOWER - goodStreak;
+        reason += ` Recovery needs ${readingsNeeded} more good reading${readingsNeeded === 1 ? "" : "s"} before lowering risk.`;
+      }
     }
   }
+
+  const etaSeconds =
+    risk === "HIGH"
+      ? estimateEtaSeconds(
+          readings[readings.length - 1],
+          slope,
+          intervalMs,
+        )
+      : undefined;
 
   return {
     risk,
     reason,
-    ...(description.etaSeconds === undefined
-      ? {}
-      : { etaSeconds: description.etaSeconds }),
+    ...(etaSeconds === undefined ? {} : { etaSeconds }),
     next: { risk, badStreak, goodStreak, lastChangeAt },
   };
 }

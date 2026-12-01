@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { predict } from "../lib/dropPredictor.ts";
+import {
+  initialPredictorState,
+  predict,
+} from "../lib/dropPredictor.ts";
 import { createMetrics, wrapFetch } from "../lib/metrics.ts";
 import {
   createSimulatedFetch,
@@ -54,6 +57,7 @@ test("one latency spike does not flip risk", () => {
   const result = predict([50, 50, 50, 50, 850], initialState(), 0);
   assert.equal(result.risk, "LOW");
   assert.equal(result.next.badStreak, 1);
+  assert.equal("etaSeconds" in result, false);
 });
 
 test("risk recovery requires three good readings", () => {
@@ -76,22 +80,31 @@ test("getCondition follows the tunnel timeline", () => {
     state: "4G",
     latencyMs: 50,
     failureRate: 0,
+    bandwidthKbps: 20_000,
   });
   assert.deepEqual(getCondition(4500), {
     state: "WORSENING",
     latencyMs: 480,
     failureRate: 0,
+    bandwidthKbps: 1500,
   });
   assert.deepEqual(getCondition(7000), {
     state: "VERY_SLOW",
     latencyMs: 1500,
     failureRate: 0.3,
+    bandwidthKbps: 150,
   });
-  assert.equal(getCondition(10_000).state, "OFFLINE");
+  assert.deepEqual(getCondition(10_000), {
+    state: "OFFLINE",
+    latencyMs: 0,
+    failureRate: 1,
+    bandwidthKbps: 0,
+  });
   assert.deepEqual(getCondition(13_000), {
     state: "4G",
     latencyMs: 50,
     failureRate: 0,
+    bandwidthKbps: 20_000,
   });
 });
 
@@ -115,7 +128,17 @@ test("the same seed produces the same simulated failures", async () => {
     return Promise.all(requests);
   }
 
-  assert.deepEqual(await runFailures(12345), await runFailures(12345));
+  const firstPattern = await runFailures(12345);
+  const repeatedPattern = await runFailures(12345);
+  const differentPattern = await runFailures(54321);
+
+  assert.deepEqual(firstPattern, repeatedPattern);
+  assert.ok(firstPattern.some(Boolean), "the run should include at least one failure");
+  assert.ok(
+    firstPattern.some((failed) => !failed),
+    "the run should include at least one successful request",
+  );
+  assert.notDeepEqual(firstPattern, differentPattern);
 });
 
 test("metrics count body bytes without relying on content-length", async () => {
@@ -181,4 +204,134 @@ test("metrics deduplicate repeated request IDs and reset cleanly", async () => {
     bytes: 0,
     timeToUsablePageMs: null,
   });
+});
+
+test("one timeout followed by good readings never raises risk", () => {
+  let state = initialPredictorState();
+  const readings = [null, 50, 50, 50, 50, 50, 50, 50];
+  const risks = [];
+
+  for (let index = 0; index < readings.length; index += 1) {
+    const result = predict(
+      readings.slice(Math.max(0, index - 5), index + 1),
+      state,
+      index * 500,
+      500,
+    );
+    risks.push(result.risk);
+    state = result.next;
+  }
+
+  assert.ok(risks.every((risk) => risk === "LOW"));
+});
+
+test("one 500 ms blip followed by 50 ms readings stays LOW", () => {
+  let state = initialPredictorState();
+  const readings = [50, 50, 500, 50, 50, 50, 50, 50];
+  const risks = [];
+
+  for (let index = 0; index < readings.length; index += 1) {
+    const result = predict(
+      readings.slice(Math.max(0, index - 5), index + 1),
+      state,
+      index * 500,
+      500,
+    );
+    risks.push(result.risk);
+    state = result.next;
+  }
+
+  assert.ok(risks.every((risk) => risk === "LOW"));
+});
+
+test("a genuine ramp raises LOW to MEDIUM then HIGH without raise cooldown", () => {
+  let result = predict([200], initialPredictorState(), 0, 500);
+  assert.equal(result.risk, "LOW");
+
+  result = predict([200, 200], result.next, 500, 500);
+  assert.equal(result.risk, "MEDIUM");
+
+  result = predict([50, 55, 70, 200, 500], result.next, 1000, 500);
+  assert.equal(result.risk, "MEDIUM");
+
+  result = predict(
+    [50, 55, 70, 200, 500, 900],
+    result.next,
+    1500,
+    500,
+  );
+  assert.equal(result.risk, "HIGH");
+});
+
+test("a 500 ms interval drives elapsed text, ETA, and early HIGH lead time", () => {
+  const ramp = predict(
+    [45, 50, 95, 210, 480, 850],
+    { ...initialPredictorState(), badStreak: 1 },
+    10_000,
+    500,
+  );
+  assert.equal(ramp.risk, "HIGH");
+  assert.equal(ramp.etaSeconds, 1);
+  assert.match(ramp.reason, /last 2\.5 seconds/i);
+
+  let state = initialPredictorState();
+  const samples = [];
+  let highAt;
+
+  for (let timeMs = 0; timeMs <= 15_000; timeMs += 500) {
+    const condition = getCondition(timeMs);
+    samples.push(condition.state === "OFFLINE" ? null : condition.latencyMs);
+    const result = predict(samples.slice(-6), state, timeMs, 500);
+    state = result.next;
+
+    if (highAt === undefined && result.risk === "HIGH") {
+      highAt = timeMs;
+    }
+  }
+
+  assert.notEqual(highAt, undefined, "the predictor should reach HIGH");
+  assert.ok(highAt < 9000, `HIGH was reached at ${highAt} ms, not before OFFLINE`);
+  const leadTimeSeconds = (9000 - highAt) / 1000;
+  console.log(`Predictor lead time before OFFLINE: ${leadTimeSeconds.toFixed(1)} seconds.`);
+});
+
+test("cooldown delays lowering risk but not raising it", () => {
+  const samples = [50, 50, 50, 50, 50, 50];
+  let state = {
+    ...initialPredictorState(),
+    risk: "HIGH",
+    lastChangeAt: 5000,
+  };
+
+  for (const timeMs of [6000, 7000, 8000]) {
+    const result = predict(samples, state, timeMs, 500);
+    assert.equal(result.risk, "HIGH");
+    state = result.next;
+  }
+
+  const afterCooldown = predict(samples, state, 11_000, 500);
+  assert.equal(afterCooldown.risk, "LOW");
+});
+
+test("an aborted signal rejects with AbortError before or during a wait", async () => {
+  const simulatedFetch = createSimulatedFetch(
+    async () => new Response("ok"),
+    () => 1000,
+    1,
+  );
+  const beforeWait = new AbortController();
+  beforeWait.abort();
+
+  await assert.rejects(
+    simulatedFetch("/test", { signal: beforeWait.signal }),
+    (error) => error instanceof DOMException && error.name === "AbortError",
+  );
+
+  const duringWait = new AbortController();
+  const pendingRequest = simulatedFetch("/test", { signal: duringWait.signal });
+  setTimeout(() => duringWait.abort(), 5);
+  await assert.rejects(
+    pendingRequest,
+    (error) => error instanceof DOMException && error.name === "AbortError",
+  );
 });
