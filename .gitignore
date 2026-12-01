@@ -41,6 +41,7 @@ yarn-error.log*
 *.tsbuildinfo
 next-env.d.ts
 
+/reports/live-test-report.md
 
 PROJECT_CONTEXT.md
 AGENTS.md
