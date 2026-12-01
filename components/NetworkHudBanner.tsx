@@ -1,0 +1,130 @@
+"use client";
+
+import { SMART_MODE } from "@/lib/config";
+import { formatProbeInterval } from "@/lib/networkMonitor";
+import { useNetworkState } from "@/lib/useNetworkState";
+
+const riskStyles = {
+  LOW: "bg-emerald-100 text-emerald-800",
+  MEDIUM: "bg-amber-100 text-amber-900",
+  HIGH: "bg-rose-100 text-rose-800",
+};
+
+function Sparkline({ samples }: { samples: Array<number | null> }) {
+  const values = samples.map((sample) => sample ?? 3000);
+  const maximum = Math.max(...values, 50);
+  const minimum = Math.min(...values, 0);
+  const range = Math.max(maximum - minimum, 1);
+  const points = values
+    .map((value, index) => {
+      const x = values.length < 2 ? 50 : (index / (values.length - 1)) * 100;
+      const y = 28 - ((value - minimum) / range) * 24;
+      return `${x},${y}`;
+    })
+    .join(" ");
+
+  return (
+    <svg
+      aria-label="Recent latency trend"
+      className="h-8 w-24 shrink-0 overflow-visible"
+      role="img"
+      viewBox="0 0 100 32"
+    >
+      <line
+        stroke="currentColor"
+        strokeOpacity="0.15"
+        strokeWidth="1"
+        x1="0"
+        x2="100"
+        y1="30"
+        y2="30"
+      />
+      {points && (
+        <polyline
+          fill="none"
+          points={points}
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="2.5"
+        />
+      )}
+    </svg>
+  );
+}
+
+function ActiveNetworkHudBanner() {
+  const state = useNetworkState();
+  const connectionLabel =
+    state.connection?.effectiveType?.toUpperCase() ?? "Unavailable";
+
+  return (
+    <section
+      aria-label="Network health"
+      className="border-b border-stone-200 bg-white"
+    >
+      <div className="mx-auto max-w-7xl px-4 py-3 sm:px-6 lg:px-8">
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              aria-live="polite"
+              className={`rounded-full px-2.5 py-1 text-xs font-bold ${riskStyles[state.risk]}`}
+            >
+              {state.risk} risk
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 text-xs font-medium ${
+                state.online ? "text-emerald-700" : "text-rose-700"
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 rounded-full ${
+                  state.online ? "bg-emerald-500" : "bg-rose-500"
+                }`}
+              />
+              {state.online ? "Online" : "Offline"}
+            </span>
+            <span className="text-xs text-stone-500">
+              Connection: {connectionLabel}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 sm:justify-end">
+            <div className="text-right">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-stone-500">
+                Latest latency
+              </p>
+              <p className="text-sm font-bold tabular-nums text-stone-900">
+                {state.latestMs === null ? "—" : `${Math.round(state.latestMs)} ms`}
+              </p>
+            </div>
+            <Sparkline samples={state.samples} />
+          </div>
+        </div>
+
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+          <p className="min-w-0 flex-1 text-xs leading-5 text-stone-600">
+            {state.reason}
+          </p>
+          <span className="shrink-0 pt-0.5 text-[10px] font-medium text-stone-500">
+            {formatProbeInterval(state.probeIntervalMs)}
+          </span>
+        </div>
+
+        <div className="mt-2 flex items-center gap-2 border-t border-stone-100 pt-2 text-[11px]">
+          <span className="font-semibold text-stone-500">Actions taken</span>
+          <span className="text-stone-400">None yet</span>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export function NetworkHudBanner() {
+  if (!SMART_MODE) {
+    return null;
+  }
+
+  return <ActiveNetworkHudBanner />;
+}
