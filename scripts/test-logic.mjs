@@ -245,10 +245,10 @@ test("one 500 ms blip followed by 50 ms readings stays LOW", () => {
 });
 
 test("a genuine ramp raises LOW to MEDIUM then HIGH without raise cooldown", () => {
-  let result = predict([200], initialPredictorState(), 0, 500);
+  let result = predict([300], initialPredictorState(), 0, 500);
   assert.equal(result.risk, "LOW");
 
-  result = predict([200, 200], result.next, 500, 500);
+  result = predict([300, 300], result.next, 500, 500);
   assert.equal(result.risk, "MEDIUM");
 
   result = predict([50, 55, 70, 200, 500], result.next, 1000, 500);
@@ -311,6 +311,86 @@ test("cooldown delays lowering risk but not raising it", () => {
 
   const afterCooldown = predict(samples, state, 11_000, 500);
   assert.equal(afterCooldown.risk, "LOW");
+});
+
+test("steady 190 ms readings recover from HIGH to LOW after cooldown", () => {
+  let state = {
+    ...initialPredictorState(),
+    risk: "HIGH",
+    lastChangeAt: 0,
+  };
+  const results = [];
+
+  for (const now of [2000, 4000, 6000]) {
+    const result = predict(Array(6).fill(190), state, now, 2000);
+    results.push(result);
+    state = result.next;
+  }
+
+  assert.deepEqual(
+    results.map((result) => result.next.goodStreak),
+    [1, 2, 0],
+  );
+  assert.deepEqual(
+    results.map((result) => result.risk),
+    ["HIGH", "HIGH", "LOW"],
+  );
+  assert.equal(results[2].risk, "LOW");
+  assert.equal(results[2].next.lastChangeAt, 6000);
+});
+
+test("steady 100 ms readings recover from HIGH to LOW after cooldown", () => {
+  let state = {
+    ...initialPredictorState(),
+    risk: "HIGH",
+    lastChangeAt: 0,
+  };
+  const results = [];
+
+  for (const now of [2000, 4000, 6000]) {
+    const result = predict(Array(6).fill(100), state, now, 2000);
+    results.push(result);
+    state = result.next;
+  }
+
+  assert.deepEqual(
+    results.map((result) => result.risk),
+    ["HIGH", "HIGH", "LOW"],
+  );
+});
+
+test("steady 100 ms readings recover from MEDIUM to LOW", () => {
+  let state = {
+    ...initialPredictorState(),
+    risk: "MEDIUM",
+    lastChangeAt: 0,
+  };
+  const results = [];
+
+  for (const now of [2000, 4000, 6000]) {
+    const result = predict(Array(6).fill(100), state, now, 2000);
+    results.push(result);
+    state = result.next;
+  }
+
+  assert.deepEqual(
+    results.map((result) => result.risk),
+    ["MEDIUM", "MEDIUM", "LOW"],
+  );
+});
+
+test("steady 190 ms readings from LOW stay LOW and never reach HIGH", () => {
+  let state = initialPredictorState();
+  const risks = [];
+
+  for (const now of [0, 2000, 4000, 6000, 8000, 10_000]) {
+    const result = predict(Array(6).fill(190), state, now, 2000);
+    risks.push(result.risk);
+    state = result.next;
+  }
+
+  assert.ok(risks.every((risk) => risk === "LOW"));
+  assert.ok(!risks.includes("HIGH"));
 });
 
 test("an aborted signal rejects with AbortError before or during a wait", async () => {

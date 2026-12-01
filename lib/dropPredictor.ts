@@ -18,7 +18,8 @@ const MAX_SAMPLES = 6;
 const TIMEOUT_LATENCY_MS = 3000;
 const EWMA_ALPHA = 0.4;
 const HIGH_LATENCY_THRESHOLD_MS = 400;
-const MEDIUM_LATENCY_THRESHOLD_MS = 150;
+const MEDIUM_LATENCY_THRESHOLD_MS = 250;
+const BAD_READING_LATEST_MS = 150;
 const HIGH_TIMEOUT_STREAK = 2;
 const STRONG_RISING_SLOPE_MS_PER_SAMPLE = 100;
 const MODERATE_RISING_SLOPE_MS_PER_SAMPLE = 35;
@@ -184,10 +185,13 @@ export function predict(
   const observedRisk = classifyRisk(readings, ewma, slope, consecutiveTimeouts);
   const latestSample = recentSamples[recentSamples.length - 1];
   const latestIsBad =
-    latestSample === null ||
-    (latestSample !== null && latestSample > MEDIUM_LATENCY_THRESHOLD_MS);
+    latestSample === null || latestSample > BAD_READING_LATEST_MS;
   const latestIsGood =
-    latestSample !== null && latestSample < MEDIUM_LATENCY_THRESHOLD_MS;
+    latestSample !== null &&
+    latestSample <
+      (observedRisk === "LOW"
+        ? MEDIUM_LATENCY_THRESHOLD_MS
+        : HIGH_LATENCY_THRESHOLD_MS);
   let reason = describeRisk(
     readings,
     ewma,
