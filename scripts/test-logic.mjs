@@ -44,6 +44,24 @@ test("a rising latency ramp reaches HIGH with an ETA and readable reason", () =>
   assert.match(result.reason, /latency rose .*x.*last 10 seconds/i);
 });
 
+test("rising-latency reasons use singular and plural elapsed-time units", () => {
+  const oneSecond = predict(
+    [100, 300],
+    initialState(),
+    1000,
+    1000,
+  );
+  const threeSeconds = predict(
+    [100, 200, 300, 400],
+    initialState(),
+    3000,
+    1000,
+  );
+
+  assert.match(oneSecond.reason, /over the last 1 second\./i);
+  assert.match(threeSeconds.reason, /over the last 3 seconds\./i);
+});
+
 test("two consecutive timeouts raise risk to HIGH", () => {
   const first = predict([null], initialState(), 0);
   assert.notEqual(first.risk, "HIGH");

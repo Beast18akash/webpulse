@@ -90,6 +90,7 @@ export function createNetworkMonitor(
   let activeController: AbortController | null = null;
   let currentIntervalMs = normalIntervalMs;
   let samples: Array<number | null> = [];
+  let warmupPending = true;
   let predictorState: PredictorState = initialPredictorState();
   const listeners = new Set<() => void>();
 
@@ -192,6 +193,20 @@ export function createNetworkMonitor(
     if (currentIntervalMs !== state.probeIntervalMs) {
       state = { ...state, probeIntervalMs: currentIntervalMs };
     }
+    notify();
+  }
+
+  function recordWarmup(sample: number | null): void {
+    state = {
+      ...state,
+      latestMs: sample,
+      samples: [...samples],
+      connection: readConnection(),
+      online: readOnline(),
+      updatedAt: now(),
+      probeIntervalMs: currentIntervalMs,
+      etaSeconds: undefined,
+    };
     notify();
   }
 
@@ -310,7 +325,12 @@ export function createNetworkMonitor(
       return;
     }
 
-    recordSample(sample, intervalUsed);
+    if (warmupPending) {
+      warmupPending = false;
+      recordWarmup(sample);
+    } else {
+      recordSample(sample, intervalUsed);
+    }
     scheduleNext();
   }
 
@@ -364,6 +384,7 @@ export function createNetworkMonitor(
     }
 
     running = true;
+    warmupPending = true;
     generation += 1;
     documentInfo?.addEventListener("visibilitychange", handleVisibilityChange);
     windowInfo?.addEventListener("offline", handleOffline);

@@ -46,9 +46,9 @@ export default async function ProductPage({
             <span aria-hidden="true">←</span> Back to shop
           </Link>
           <div className="mt-5 grid overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-sm md:grid-cols-2">
-            <div className="bg-stone-100">
+            <div className="aspect-[4/3] w-full overflow-hidden bg-stone-100">
               <ProductImage
-                className="aspect-[4/3] h-full min-h-64 w-full object-cover md:aspect-auto"
+                className="h-full w-full object-cover"
                 product={product}
               />
             </div>

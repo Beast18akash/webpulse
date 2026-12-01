@@ -91,7 +91,8 @@ function describeRisk(
     latest > RISING_LATEST_MIN_MS
   ) {
     const factor = first > 0 ? latest / first : 0;
-    return `Latency rose ${factor.toFixed(1)}x from ${Math.round(first)} ms to ${Math.round(latest)} ms over the last ${elapsedSeconds} seconds.`;
+    const elapsedUnit = elapsedSeconds === 1 ? "second" : "seconds";
+    return `Latency rose ${factor.toFixed(1)}x from ${Math.round(first)} ms to ${Math.round(latest)} ms over the last ${elapsedSeconds} ${elapsedUnit}.`;
   }
 
   if (ewma > HIGH_LATENCY_THRESHOLD_MS) {

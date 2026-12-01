@@ -114,16 +114,42 @@ test("records an immediate probe and continues at the configured interval", asyn
   monitor.stop();
 });
 
+test("records first-probe latency without feeding it to the predictor", async (t) => {
+  useMockTimers(t);
+  const monitor = createNetworkMonitor(createTestEnvironment().options);
+
+  monitor.start();
+  await flushPromises();
+  assert.equal(monitor.getState().latestMs, 0);
+  assert.deepEqual(monitor.getState().samples, []);
+  assert.match(monitor.getState().reason, /waiting for network samples/i);
+
+  t.mock.timers.tick(2000);
+  await flushPromises();
+  assert.deepEqual(monitor.getState().samples, [0]);
+  assert.match(monitor.getState().reason, /latency is steady/i);
+  monitor.stop();
+});
+
 test("records a timed-out probe as a null sample", async (t) => {
   useMockTimers(t);
+  let requestCount = 0;
   const monitor = createNetworkMonitor(
     createTestEnvironment({
       timeoutMs: 500,
-      fetchFn: () => new Promise(() => {}),
+      fetchFn: () => {
+        requestCount += 1;
+        return requestCount === 1
+          ? Promise.resolve({ ok: true })
+          : new Promise(() => {});
+      },
     }).options,
   );
 
   monitor.start();
+  await flushPromises();
+  assert.deepEqual(monitor.getState().samples, []);
+  t.mock.timers.tick(2000);
   await flushPromises();
   t.mock.timers.tick(500);
   await flushPromises();
@@ -153,6 +179,9 @@ test("discards samples after a tick arrives more than twice the interval late", 
   const monitor = createNetworkMonitor(environment.options);
 
   monitor.start();
+  await flushPromises();
+  assert.deepEqual(monitor.getState().samples, []);
+  t.mock.timers.tick(2000);
   await flushPromises();
   assert.equal(monitor.getState().samples.length, 1);
 
@@ -249,7 +278,7 @@ test("adapts to a 1000 ms interval after a slow sample and returns to 2000 ms", 
     now: () => clock,
     fetchFn: async () => {
       requestCount += 1;
-      clock += requestCount === 1 ? 200 : 50;
+      clock += requestCount <= 2 ? 200 : 50;
       return { ok: true };
     },
   });
@@ -258,20 +287,28 @@ test("adapts to a 1000 ms interval after a slow sample and returns to 2000 ms", 
   monitor.start();
   await flushPromises();
   assert.equal(monitor.getState().latestMs, 200);
+  assert.deepEqual(monitor.getState().samples, []);
+  assert.equal(monitor.getState().probeIntervalMs, 2000);
+
+  t.mock.timers.tick(2000);
+  await flushPromises();
+  assert.equal(requestCount, 2);
+  assert.equal(monitor.getState().latestMs, 200);
+  assert.deepEqual(monitor.getState().samples, [200]);
   assert.equal(monitor.getState().probeIntervalMs, 1000);
 
   t.mock.timers.tick(1000);
   await flushPromises();
-  assert.equal(requestCount, 2);
+  assert.equal(requestCount, 3);
   assert.equal(monitor.getState().latestMs, 50);
   assert.equal(monitor.getState().probeIntervalMs, 2000);
 
   t.mock.timers.tick(1999);
   await flushPromises();
-  assert.equal(requestCount, 2);
+  assert.equal(requestCount, 3);
   t.mock.timers.tick(1);
   await flushPromises();
-  assert.equal(requestCount, 3);
+  assert.equal(requestCount, 4);
   monitor.stop();
 });
 
