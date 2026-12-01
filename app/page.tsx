@@ -3,6 +3,7 @@ import { CartProvider } from "@/components/CartProvider";
 import { Navbar } from "@/components/Navbar";
 import { NetworkHudBanner } from "@/components/NetworkHudBanner";
 import { ProductGrid } from "@/components/ProductGrid";
+import { ResourceManager } from "@/components/ResourceManager";
 import { getProducts } from "@/lib/products";
 
 export default function Home() {
@@ -13,6 +14,7 @@ export default function Home() {
       <BackgroundPoll />
       <Navbar />
       <NetworkHudBanner />
+      <ResourceManager />
       <main className="min-h-[calc(100vh-4rem)] bg-[#faf9f7]">
         <ProductGrid products={products} />
       </main>

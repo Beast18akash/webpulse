@@ -1,8 +1,15 @@
 "use client";
 
 import Link from "next/link";
+import { useSyncExternalStore } from "react";
 import { useCart } from "@/components/CartProvider";
+import { SMART_MODE } from "@/lib/config";
 import type { Product } from "@/lib/products";
+import {
+  getServerSnapshot,
+  getState,
+  subscribe,
+} from "@/lib/resourceManager";
 
 const inr = new Intl.NumberFormat("en-IN", {
   style: "currency",
@@ -17,6 +24,15 @@ export function ProductImage({
   product: Product;
   className: string;
 }) {
+  const resourceState = useSyncExternalStore(
+    subscribe,
+    getState,
+    getServerSnapshot,
+  );
+  const image = SMART_MODE && resourceState.liteImages
+    ? product.liteImage
+    : product.hdImage;
+
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -24,7 +40,7 @@ export function ProductImage({
       className={className}
       height={600}
       loading="lazy"
-      src={product.hdImage}
+      src={image}
       width={800}
     />
   );

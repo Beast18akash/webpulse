@@ -2,7 +2,13 @@
 
 import { SMART_MODE } from "@/lib/config";
 import { formatProbeInterval } from "@/lib/networkMonitor";
+import {
+  getServerSnapshot,
+  getState,
+  subscribe,
+} from "@/lib/resourceManager";
 import { useNetworkState } from "@/lib/useNetworkState";
+import { useSyncExternalStore } from "react";
 
 const riskStyles = {
   LOW: "bg-emerald-100 text-emerald-800",
@@ -55,8 +61,14 @@ function Sparkline({ samples }: { samples: Array<number | null> }) {
 
 function ActiveNetworkHudBanner() {
   const state = useNetworkState();
+  const resourceState = useSyncExternalStore(
+    subscribe,
+    getState,
+    getServerSnapshot,
+  );
   const connectionLabel =
     state.connection?.effectiveType?.toUpperCase() ?? "Unavailable";
+  const actions = [...resourceState.actions].reverse();
 
   return (
     <section
@@ -112,9 +124,19 @@ function ActiveNetworkHudBanner() {
           </span>
         </div>
 
-        <div className="mt-2 flex items-center gap-2 border-t border-stone-100 pt-2 text-[11px]">
+        <div className="mt-2 border-t border-stone-100 pt-2 text-[11px]">
           <span className="font-semibold text-stone-500">Actions taken</span>
-          <span className="text-stone-600">None yet</span>
+          {actions.length > 0 ? (
+            <ul className="mt-1 flex flex-col gap-1">
+              {actions.map((action) => (
+                <li className="text-stone-700" key={action.id}>
+                  {action.label}: {action.reason}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="mt-1 text-stone-600">None yet</p>
+          )}
         </div>
       </div>
     </section>
