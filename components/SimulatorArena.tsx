@@ -26,6 +26,8 @@ import {
   formatMs,
   getOrderStatus,
   simulatorStatusMessage,
+  summarizeRiskTimeline,
+  type RiskTimelineSummary,
 } from "../lib/simulatorView";
 
 type ArenaProduct = {
@@ -129,6 +131,7 @@ function SimulatorPanel({
   networkState,
   isPro,
   highRiskAtMs,
+  riskSummary,
 }: {
   sideName: SimulatorSide;
   progress: ProgressSide;
@@ -137,6 +140,7 @@ function SimulatorPanel({
   networkState: keyof typeof NETWORK_STATE_CLASSES;
   isPro: boolean;
   highRiskAtMs: number | null;
+  riskSummary: RiskTimelineSummary | null;
 }) {
   const title = sideName === "standard" ? "STANDARD" : "PRO";
   const productStatuses = new Map(
@@ -227,8 +231,20 @@ function SimulatorPanel({
       {isPro && (
         <div className="mt-4 rounded-xl border border-indigo-300 bg-indigo-50 p-3">
           <p className="text-sm font-bold text-indigo-950">
-            Risk: {progress?.risk ?? "LOW"}
+            {riskSummary
+              ? `Risk at end of run: ${riskSummary.finalRisk}`
+              : `Current risk: ${progress?.risk ?? "LOW"}`}
           </p>
+          {riskSummary?.stillRecovering && (
+            <p className="mt-1 text-sm font-bold text-indigo-950">
+              Still recovering.
+            </p>
+          )}
+          {riskSummary && (
+            <p className="mt-1 text-sm font-semibold text-indigo-950">
+              Peak risk: {riskSummary.peakRisk}
+            </p>
+          )}
           <p className="mt-1 text-xs leading-5 text-indigo-950">
             {progress?.riskReason ?? "Waiting for the first network probe."}
           </p>
@@ -424,7 +440,7 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                   stroke="#7e22ce"
                   strokeDasharray="5 4"
                   label={{
-                    value: "HIGH raised",
+                    value: `HIGH raised ${formatMs(highRiskAt)}`,
                     position: "insideTopLeft",
                     fill: "#581c87",
                     fontSize: 11,
@@ -437,8 +453,8 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                   stroke="#b91c1c"
                   strokeDasharray="5 4"
                   label={{
-                    value: "Offline starts",
-                    position: "insideTopRight",
+                    value: `Offline starts ${formatMs(offlineStart)}`,
+                    position: "insideBottomRight",
                     fill: "#7f1d1d",
                     fontSize: 11,
                   }}
@@ -538,6 +554,9 @@ export default function SimulatorArena({ products }: SimulatorArenaProps) {
     (proResult ? getOrderStatus(proResult) : "Pending");
   const highRiskAtMs =
     proProgress?.highRiskAtMs ?? proResult?.highRiskAtMs ?? null;
+  const riskSummary = result
+    ? summarizeRiskTimeline(result.pro.timeline)
+    : null;
 
   return (
     <div className="space-y-6">
@@ -602,6 +621,7 @@ export default function SimulatorArena({ products }: SimulatorArenaProps) {
           networkState={networkState}
           isPro={false}
           highRiskAtMs={null}
+          riskSummary={null}
         />
         <SimulatorPanel
           sideName="pro"
@@ -611,6 +631,7 @@ export default function SimulatorArena({ products }: SimulatorArenaProps) {
           networkState={networkState}
           isPro
           highRiskAtMs={highRiskAtMs}
+          riskSummary={riskSummary}
         />
       </div>
 

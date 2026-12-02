@@ -23,6 +23,7 @@ const {
   formatBytes,
   formatMs,
   simulatorStatusMessage,
+  summarizeRiskTimeline,
   winnerForMetric,
 } = await import("../lib/simulatorView.ts");
 
@@ -124,4 +125,44 @@ test("provides an idle, running, and completed status message", () => {
     simulatorStatusMessage(false, resultFixture()),
     "Simulation complete. Run again to repeat the test.",
   );
+});
+
+test("summarizes a LOW final risk from the simulator timeline", () => {
+  const summary = summarizeRiskTimeline([
+    { tMs: 8000, state: "VERY_SLOW", latencyMs: 900, risk: "HIGH" },
+    { tMs: 12_000, state: "4G", latencyMs: 50, risk: "LOW" },
+  ]);
+
+  assert.deepEqual(summary, {
+    finalRisk: "LOW",
+    peakRisk: "HIGH",
+    stillRecovering: false,
+  });
+});
+
+test("marks an elevated final risk as recovering after the network returns", () => {
+  const summary = summarizeRiskTimeline([
+    { tMs: 9000, state: "OFFLINE", latencyMs: null, risk: "HIGH" },
+    { tMs: 12_500, state: "4G", latencyMs: 50, risk: "HIGH" },
+  ]);
+
+  assert.deepEqual(summary, {
+    finalRisk: "HIGH",
+    peakRisk: "HIGH",
+    stillRecovering: true,
+  });
+});
+
+test("reports the highest risk reached, not only the final risk", () => {
+  const summary = summarizeRiskTimeline([
+    { tMs: 3000, state: "WORSENING", latencyMs: 210, risk: "LOW" },
+    { tMs: 6000, state: "VERY_SLOW", latencyMs: 850, risk: "HIGH" },
+    { tMs: 7500, state: "VERY_SLOW", latencyMs: 1500, risk: "MEDIUM" },
+  ]);
+
+  assert.deepEqual(summary, {
+    finalRisk: "MEDIUM",
+    peakRisk: "HIGH",
+    stillRecovering: false,
+  });
 });

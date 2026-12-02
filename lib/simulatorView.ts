@@ -1,4 +1,9 @@
-import type { SimulationResult, SimulationSideResult } from "./simulatorEngine";
+import type {
+  SimulationResult,
+  SimulationSideResult,
+  SimulationTimelinePoint,
+} from "./simulatorEngine";
+import type { Risk } from "./dropPredictor";
 
 export type SimulatorWinner = "standard" | "pro" | null;
 export type ScoreboardRow = {
@@ -9,7 +14,19 @@ export type ScoreboardRow = {
   winner: SimulatorWinner;
 };
 
+export type RiskTimelineSummary = {
+  finalRisk: Risk;
+  peakRisk: Risk;
+  stillRecovering: boolean;
+};
+
 type Direction = "lower" | "higher";
+
+const RISK_LEVEL: Record<Risk, number> = {
+  LOW: 0,
+  MEDIUM: 1,
+  HIGH: 2,
+};
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {
@@ -180,6 +197,24 @@ export function simulatorStatusMessage(
   return result
     ? "Simulation complete. Run again to repeat the test."
     : "Ready to run a 15-second simulated tunnel drop test.";
+}
+
+export function summarizeRiskTimeline(
+  timeline: SimulationTimelinePoint[],
+): RiskTimelineSummary {
+  const finalPoint = timeline[timeline.length - 1];
+  const peakRisk = timeline.reduce<Risk>(
+    (peak, point) =>
+      RISK_LEVEL[point.risk] > RISK_LEVEL[peak] ? point.risk : peak,
+    "LOW",
+  );
+  const finalRisk = finalPoint?.risk ?? "LOW";
+
+  return {
+    finalRisk,
+    peakRisk,
+    stillRecovering: finalRisk !== "LOW" && finalPoint?.state === "4G",
+  };
 }
 
 export function getOrderStatus(side: SimulationSideResult): string {
