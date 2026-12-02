@@ -20,6 +20,26 @@ export type RiskTimelineSummary = {
   stillRecovering: boolean;
 };
 
+export type ChartTextPlacement = {
+  text: string;
+  xPx: number;
+  yPx: number;
+  leftPx: number;
+  rightPx: number;
+  topPx: number;
+  bottomPx: number;
+  textAnchor: "end" | "middle";
+  fontSizePx: number;
+};
+
+export type ChartLabelLayout = {
+  highLabel: ChartTextPlacement | null;
+  offlineLabel: ChartTextPlacement | null;
+  offlineNote: (Omit<ChartTextPlacement, "yPx" | "topPx" | "bottomPx"> & {
+    bottomOffsetPx: number;
+  }) | null;
+};
+
 type Direction = "lower" | "higher";
 
 const RISK_LEVEL: Record<Risk, number> = {
@@ -27,6 +47,96 @@ const RISK_LEVEL: Record<Risk, number> = {
   MEDIUM: 1,
   HIGH: 2,
 };
+
+export function computeChartLabels({
+  highAtMs,
+  offlineStartMs,
+  offlineEndMs,
+  plotWidthPx,
+  durationMs,
+}: {
+  highAtMs: number | null;
+  offlineStartMs: number | null;
+  offlineEndMs: number | null;
+  plotWidthPx: number;
+  durationMs: number;
+}): ChartLabelLayout {
+  if (
+    !Number.isFinite(plotWidthPx) ||
+    plotWidthPx < 0 ||
+    !Number.isFinite(durationMs) ||
+    durationMs <= 0
+  ) {
+    throw new RangeError("Chart dimensions and duration must be valid.");
+  }
+
+  const toX = (tMs: number) =>
+    Math.max(0, Math.min(plotWidthPx, (tMs / durationMs) * plotWidthPx));
+
+  let highLabel: ChartTextPlacement | null = null;
+  if (highAtMs !== null) {
+    const text = `HIGH ${formatMs(highAtMs)}`;
+    const lineX = toX(highAtMs);
+    const rightPx = lineX - 6;
+    const labelWidthPx = text.length * 6.5;
+    const leftPx = rightPx - labelWidthPx;
+    if (leftPx < 0) {
+      throw new RangeError("The plot is too narrow to place the HIGH label.");
+    }
+    highLabel = {
+      text,
+      xPx: rightPx,
+      yPx: 13,
+      leftPx,
+      rightPx,
+      topPx: 1,
+      bottomPx: 15,
+      textAnchor: "end",
+      fontSizePx: 11,
+    };
+  }
+
+  let offlineLabel: ChartTextPlacement | null = null;
+  let offlineNote: ChartLabelLayout["offlineNote"] = null;
+  if (
+    offlineStartMs !== null &&
+    offlineEndMs !== null &&
+    offlineEndMs > offlineStartMs
+  ) {
+    const bandLeftPx = toX(offlineStartMs);
+    const bandRightPx = toX(offlineEndMs);
+    const bandWidthPx = bandRightPx - bandLeftPx;
+    const centerPx = bandLeftPx + bandWidthPx / 2;
+    const paddingPx = Math.min(3, bandWidthPx / 4);
+    const labelWidthPx = Math.min(42, bandWidthPx - paddingPx * 2);
+    const labelFontSizePx = Math.min(10, labelWidthPx / 4.2);
+    const noteWidthPx = Math.min(42, bandWidthPx - paddingPx * 2);
+    const noteFontSizePx = noteWidthPx / 5.4;
+
+    offlineLabel = {
+      text: "Offline",
+      xPx: centerPx,
+      yPx: 31,
+      leftPx: centerPx - labelWidthPx / 2,
+      rightPx: centerPx + labelWidthPx / 2,
+      topPx: 21,
+      bottomPx: 35,
+      textAnchor: "middle",
+      fontSizePx: labelFontSizePx,
+    };
+    offlineNote = {
+      text: "probes timed out",
+      xPx: centerPx,
+      leftPx: centerPx - noteWidthPx / 2,
+      rightPx: centerPx + noteWidthPx / 2,
+      bottomOffsetPx: 6,
+      textAnchor: "middle",
+      fontSizePx: noteFontSizePx,
+    };
+  }
+
+  return { highLabel, offlineLabel, offlineNote };
+}
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) {

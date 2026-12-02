@@ -20,6 +20,7 @@ registerHooks({
 
 const {
   buildScoreboardRows,
+  computeChartLabels,
   formatBytes,
   formatMs,
   simulatorStatusMessage,
@@ -165,4 +166,43 @@ test("reports the highest risk reached, not only the final risk", () => {
     peakRisk: "HIGH",
     stillRecovering: false,
   });
+});
+
+test("places chart labels inside the plot without collisions at mobile and desktop widths", () => {
+  for (const plotWidthPx of [240, 280, 1000]) {
+    for (const highAtMs of [6200, 10_400]) {
+      const labels = computeChartLabels({
+        highAtMs,
+        offlineStartMs: 9000,
+        offlineEndMs: 12_000,
+        plotWidthPx,
+        durationMs: 15_000,
+      });
+      const high = labels.highLabel;
+      const offline = labels.offlineLabel;
+      const offlineNote = labels.offlineNote;
+      assert.ok(high);
+      assert.ok(offline);
+      assert.ok(offlineNote);
+
+      const highMarkerX = (highAtMs / 15_000) * plotWidthPx;
+      const offlineBandLeft = (9000 / 15_000) * plotWidthPx;
+      const offlineBandRight = (12_000 / 15_000) * plotWidthPx;
+
+      assert.equal(high.text, `HIGH ${(highAtMs / 1000).toFixed(1)} s`);
+      assert.equal(high.textAnchor, "end");
+      assert.equal(offline.text, "Offline");
+      assert.equal(offlineNote.text, "probes timed out");
+      assert.ok(high.rightPx < highMarkerX, "HIGH label must stay left of its marker");
+      assert.ok(high.leftPx >= 0);
+      assert.ok(high.rightPx <= plotWidthPx);
+      assert.ok(offline.leftPx >= offlineBandLeft);
+      assert.ok(offline.rightPx <= offlineBandRight);
+      assert.ok(offlineNote.leftPx >= offlineBandLeft);
+      assert.ok(offlineNote.rightPx <= offlineBandRight);
+      assert.ok(high.bottomPx < offline.topPx);
+      assert.ok(offline.leftPx >= 0);
+      assert.ok(offline.rightPx <= plotWidthPx);
+    }
+  }
 });

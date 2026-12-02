@@ -5,11 +5,14 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  ReferenceArea,
   ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
+  usePlotArea,
+  useXAxisScale,
 } from "recharts";
 import {
   runSimulation,
@@ -18,10 +21,12 @@ import {
   type SimulationResult,
   type SimulationTileStatus,
   type SimulatorSide,
+  type SimulationTimelinePoint,
 } from "../lib/simulatorEngine";
 import { getCondition } from "../lib/simulatedNetwork";
 import {
   buildScoreboardRows,
+  computeChartLabels,
   formatBytes,
   formatMs,
   getOrderStatus,
@@ -321,16 +326,129 @@ function TimelineStrip({
   );
 }
 
+function findOfflineWindow(timeline: SimulationTimelinePoint[]) {
+  const startIndex = timeline.findIndex(({ state }) => state === "OFFLINE");
+  if (startIndex < 0) {
+    return null;
+  }
+
+  const startMs = timeline[startIndex].tMs;
+  const endMs =
+    timeline
+      .slice(startIndex + 1)
+      .find(({ state }) => state !== "OFFLINE")?.tMs ??
+    timeline[timeline.length - 1]?.tMs;
+
+  return endMs !== undefined && endMs > startMs ? { startMs, endMs } : null;
+}
+
+function ChartLabels({
+  highAtMs,
+  offlineStartMs,
+  offlineEndMs,
+  durationMs,
+}: {
+  highAtMs: number | null;
+  offlineStartMs: number | null;
+  offlineEndMs: number | null;
+  durationMs: number;
+}) {
+  const plotArea = usePlotArea();
+  const xScale = useXAxisScale();
+  if (!plotArea || !xScale || plotArea.width <= 0 || plotArea.height < 40) {
+    return null;
+  }
+
+  const labels = computeChartLabels({
+    highAtMs,
+    offlineStartMs,
+    offlineEndMs,
+    plotWidthPx: plotArea.width,
+    durationMs,
+  });
+  const offlineStartX =
+    offlineStartMs === null ? undefined : xScale(offlineStartMs / 1000);
+  const offlineEndX =
+    offlineEndMs === null ? undefined : xScale(offlineEndMs / 1000);
+  const offlineCenterX =
+    offlineStartX !== undefined && offlineEndX !== undefined
+      ? plotArea.x + (offlineStartX + offlineEndX) / 2
+      : null;
+
+  return (
+    <>
+      {labels.highLabel && (
+        <text
+          x={plotArea.x + labels.highLabel.xPx}
+          y={plotArea.y + labels.highLabel.yPx}
+          textAnchor={labels.highLabel.textAnchor}
+          fill="#581c87"
+          fontSize={labels.highLabel.fontSizePx}
+          fontWeight="bold"
+        >
+          {labels.highLabel.text}
+        </text>
+      )}
+      {labels.offlineLabel &&
+        labels.offlineNote &&
+        offlineCenterX !== null && (
+        <>
+          <text
+            x={offlineCenterX}
+            y={plotArea.y + labels.offlineLabel.yPx}
+            textAnchor={labels.offlineLabel.textAnchor}
+            fill="#7f1d1d"
+            fontSize={labels.offlineLabel.fontSizePx}
+            fontWeight="bold"
+          >
+            {labels.offlineLabel.text}
+          </text>
+          <text
+            aria-label={labels.offlineNote.text}
+            x={offlineCenterX}
+            y={
+              plotArea.y +
+              plotArea.height -
+              labels.offlineNote.bottomOffsetPx
+            }
+            textAnchor={labels.offlineNote.textAnchor}
+            fill="#7f1d1d"
+            fontSize={labels.offlineNote.fontSizePx}
+            fontWeight="bold"
+          >
+            <tspan
+              x={offlineCenterX}
+              dy={-labels.offlineNote.fontSizePx * 1.1}
+            >
+              probes
+            </tspan>
+            <tspan
+              x={offlineCenterX}
+              dy={labels.offlineNote.fontSizePx * 1.1}
+            >
+              timed out
+            </tspan>
+          </text>
+        </>
+      )}
+    </>
+  );
+}
+
 function ResultsSection({ result }: { result: SimulationResult }) {
   const rows = buildScoreboardRows(result);
   const chartData = result.pro.timeline.map(({ tMs, latencyMs }) => ({
     seconds: tMs / 1000,
     latencyMs,
   }));
-  const offlineStart = result.standard.timeline.find(
-    ({ state }) => state === "OFFLINE",
-  )?.tMs;
+  const offlineWindow = findOfflineWindow(result.standard.timeline);
+  const durationMs =
+    result.standard.timeline[result.standard.timeline.length - 1]?.tMs ?? 0;
   const highRiskAt = result.pro.highRiskAtMs;
+  const highLeadSeconds =
+    highRiskAt !== null && offlineWindow
+      ? (offlineWindow.startMs - highRiskAt) / 1000
+      : null;
 
   return (
     <section className="space-y-5" aria-labelledby="results-title">
@@ -407,7 +525,7 @@ function ResultsSection({ result }: { result: SimulationResult }) {
               <XAxis
                 dataKey="seconds"
                 type="number"
-                domain={[0, 15]}
+                domain={[0, durationMs / 1000]}
                 tick={{ fill: "#292524", fontSize: 12 }}
                 tickFormatter={(value: number) => `${value}s`}
               />
@@ -416,6 +534,15 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                 tick={{ fill: "#292524", fontSize: 12 }}
                 tickFormatter={(value: number) => `${value} ms`}
               />
+              {offlineWindow && (
+                <ReferenceArea
+                  x1={offlineWindow.startMs / 1000}
+                  x2={offlineWindow.endMs / 1000}
+                  fill="#fecaca"
+                  fillOpacity={0.6}
+                  stroke="none"
+                />
+              )}
               <Tooltip
                 labelFormatter={(value) => `${value} seconds`}
                 formatter={(value) =>
@@ -425,7 +552,7 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                 }
               />
               <Line
-                type="monotone"
+                type="linear"
                 dataKey="latencyMs"
                 name="Latency"
                 stroke="#1d4ed8"
@@ -439,27 +566,14 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                   x={highRiskAt / 1000}
                   stroke="#7e22ce"
                   strokeDasharray="5 4"
-                  label={{
-                    value: `HIGH raised ${formatMs(highRiskAt)}`,
-                    position: "insideTopLeft",
-                    fill: "#581c87",
-                    fontSize: 11,
-                  }}
                 />
               )}
-              {offlineStart !== undefined && (
-                <ReferenceLine
-                  x={offlineStart / 1000}
-                  stroke="#b91c1c"
-                  strokeDasharray="5 4"
-                  label={{
-                    value: `Offline starts ${formatMs(offlineStart)}`,
-                    position: "insideBottomRight",
-                    fill: "#7f1d1d",
-                    fontSize: 11,
-                  }}
-                />
-              )}
+              <ChartLabels
+                highAtMs={highRiskAt}
+                offlineStartMs={offlineWindow?.startMs ?? null}
+                offlineEndMs={offlineWindow?.endMs ?? null}
+                durationMs={durationMs}
+              />
             </LineChart>
           </ResponsiveContainer>
         </div>
@@ -477,16 +591,25 @@ function ResultsSection({ result }: { result: SimulationResult }) {
               HIGH raised at {formatMs(highRiskAt)}
             </span>
           )}
-          {offlineStart !== undefined && (
+          {offlineWindow && (
             <span className="inline-flex items-center gap-2">
               <span
                 aria-hidden="true"
                 className="h-0.5 w-5 border-t-2 border-dashed border-red-800"
               />
-              Offline starts at {formatMs(offlineStart)}
+              Offline starts at {formatMs(offlineWindow.startMs)}
             </span>
           )}
         </div>
+        <p className="mt-3 text-sm font-medium text-stone-900">
+          {highLeadSeconds === null
+            ? "Pro did not raise HIGH before the connection dropped."
+            : highLeadSeconds > 0
+              ? `Pro raised HIGH ${highLeadSeconds.toFixed(1)} s before the connection dropped.`
+              : highLeadSeconds < 0
+                ? `Pro raised HIGH ${Math.abs(highLeadSeconds).toFixed(1)} s after the connection dropped.`
+                : "Pro raised HIGH as the connection dropped."}
+        </p>
       </section>
 
       <p className="text-sm leading-6 text-stone-800">
