@@ -372,7 +372,7 @@ function ChartLabels({
     offlineEndMs === null ? undefined : xScale(offlineEndMs / 1000);
   const offlineCenterX =
     offlineStartX !== undefined && offlineEndX !== undefined
-      ? plotArea.x + (offlineStartX + offlineEndX) / 2
+      ? (offlineStartX + offlineEndX) / 2
       : null;
 
   return (
@@ -595,7 +595,7 @@ function ResultsSection({ result }: { result: SimulationResult }) {
             <span className="inline-flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className="h-0.5 w-5 border-t-2 border-dashed border-red-800"
+                className="h-0.5 w-6 shrink-0 border-t-2 border-dotted border-red-800"
               />
               Offline starts at {formatMs(offlineWindow.startMs)}
             </span>

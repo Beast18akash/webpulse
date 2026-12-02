@@ -107,11 +107,10 @@ export function computeChartLabels({
     const bandRightPx = toX(offlineEndMs);
     const bandWidthPx = bandRightPx - bandLeftPx;
     const centerPx = bandLeftPx + bandWidthPx / 2;
-    const paddingPx = Math.min(3, bandWidthPx / 4);
-    const labelWidthPx = Math.min(42, bandWidthPx - paddingPx * 2);
-    const labelFontSizePx = Math.min(10, labelWidthPx / 4.2);
-    const noteWidthPx = Math.min(42, bandWidthPx - paddingPx * 2);
-    const noteFontSizePx = noteWidthPx / 5.4;
+    const labelWidthPx = Math.max(0, bandWidthPx - 2);
+    const labelFontSizePx = Math.min(9, labelWidthPx / 4.1);
+    const noteWidthPx = Math.max(0, bandWidthPx - 2);
+    const noteFontSizePx = Math.min(8.5, noteWidthPx / 4.9);
 
     offlineLabel = {
       text: "Offline",

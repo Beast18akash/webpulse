@@ -169,7 +169,7 @@ test("reports the highest risk reached, not only the final risk", () => {
 });
 
 test("places chart labels inside the plot without collisions at mobile and desktop widths", () => {
-  for (const plotWidthPx of [240, 280, 1000]) {
+  for (const plotWidthPx of [220, 240, 280, 1000]) {
     for (const highAtMs of [6200, 10_400]) {
       const labels = computeChartLabels({
         highAtMs,
@@ -200,6 +200,12 @@ test("places chart labels inside the plot without collisions at mobile and deskt
       assert.ok(offline.rightPx <= offlineBandRight);
       assert.ok(offlineNote.leftPx >= offlineBandLeft);
       assert.ok(offlineNote.rightPx <= offlineBandRight);
+      if (plotWidthPx === 220) {
+        assert.ok(
+          offlineNote.fontSizePx >= 8.4,
+          "mobile outage note must remain readable",
+        );
+      }
       assert.ok(high.bottomPx < offline.topPx);
       assert.ok(offline.leftPx >= 0);
       assert.ok(offline.rightPx <= plotWidthPx);
