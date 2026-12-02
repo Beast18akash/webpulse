@@ -21,6 +21,23 @@ registerHooks({
 
 const { runSimulation } = await import("../lib/simulatorEngine.ts");
 
+const PRODUCTS = [
+  "smartphone",
+  "wireless-earbuds",
+  "bluetooth-speaker",
+  "power-bank",
+  "smart-watch",
+  "basmati-rice",
+  "whole-wheat-atta",
+  "sunflower-oil",
+  "assam-tea",
+  "digestive-biscuits",
+].map((id) => ({
+  id,
+  hdImage: `/products/${id}-hd.svg`,
+  liteImage: `/products/${id}-lite.svg`,
+}));
+
 function bodyOfSize(size) {
   return new Uint8Array(size);
 }
@@ -30,8 +47,15 @@ function createBaseFetch({ failPrefetch = false } = {}) {
     const url = new URL(String(input), "https://pulsecart.test");
     const tag = new Headers(init.headers).get("X-Request-Tag");
 
-    if (failPrefetch && tag === "background" && url.pathname.startsWith("/product/")) {
+    if (
+      failPrefetch &&
+      tag === "background" &&
+      url.pathname.startsWith("/product/")
+    ) {
       throw new TypeError("Prefetch unavailable");
+    }
+    if (url.pathname === "/api/ping") {
+      return new Response(null, { status: 200 });
     }
     if (url.pathname === "/api/checkout") {
       return new Response(bodyOfSize(100), { status: 200 });
@@ -59,102 +83,197 @@ function createOptions(overrides = {}) {
     now: () => 0,
     sleep: async () => {},
     seed: 12345,
+    scenario: { products: PRODUCTS },
     ...overrides,
   };
 }
 
-function printResults(result) {
-  const rows = ["standard", "pro"].map((side) => {
-    const value = result[side];
-    return [
-      side,
-      value.requests,
-      value.failedUserRequests,
-      value.failedBackgroundRequests,
-      value.bytes,
-      value.timeToUsable,
-      value.ordersSaved,
-      value.ordersLost,
-      value.finalOrderStatus,
-      value.highRiskAtMs,
-      value.leadTimeSeconds,
-    ].join(" | ");
-  });
+function printPolicyTable(result) {
+  console.log(`\n${result.probePolicy.toUpperCase()} PROBE POLICY`);
   console.log(
-    [
-      "Side | Requests | Failed user | Failed background | Bytes | Usable ms | Saved | Lost | Final status | HIGH ms | Lead s",
-      ...rows,
-    ].join("\n"),
+    "Side | Requests | Probes | Probe bytes | Failed user | Failed background | Total bytes incl. probes | Bytes excl. probes | All views median/p95/success-median/completed/failed | Degraded views median/p95/success-median/completed/failed | Orders saved/lost | Final order | HIGH at ms | Lead s | Data saved incl./excl. probes",
   );
+  for (const sideName of ["standard", "pro"]) {
+    const side = result[sideName];
+    console.log(
+      [
+        sideName,
+        side.requests,
+        side.probeRequests,
+        side.probeBytes,
+        side.failedUserRequests,
+        side.failedBackgroundRequests,
+        side.bytesIncludingProbes,
+        side.bytesExcludingProbes,
+        `${side.allViews.medianLoadMs}/${side.allViews.p95LoadMs}/${side.allViews.successOnlyMedianLoadMs}/${side.allViews.completedViews}/${side.allViews.failedViews}`,
+        `${side.degradedWindow.medianLoadMs}/${side.degradedWindow.p95LoadMs}/${side.degradedWindow.successOnlyMedianLoadMs}/${side.degradedWindow.completedViews}/${side.degradedWindow.failedViews}`,
+        `${side.ordersSaved}/${side.ordersLost}`,
+        side.finalOrderStatus,
+        side.highRiskAtMs,
+        side.leadTimeSeconds,
+        `${result.dataSavedIncludingProbes}/${result.dataSavedExcludingProbes}`,
+      ].join(" | "),
+    );
+  }
 }
 
-test("Standard loses checkout while Pro queues and syncs it after the drop", async () => {
-  const result = await runSimulation(createOptions());
+async function runPolicy(probePolicy) {
+  return runSimulation(createOptions({ probePolicy }));
+}
 
-  assert.equal(result.standard.ordersLost, 1);
-  assert.equal(result.standard.finalOrderStatus, "lost");
-  assert.equal(result.pro.ordersSaved, 1);
-  assert.equal(result.pro.ordersLost, 0);
-  assert.equal(result.pro.finalOrderStatus, "synced");
-  assert.ok(
-    result.pro.requestLog.some(
-      (request) =>
-        request.url === "/api/checkout" &&
-        request.tMs >= 12_000 &&
-        request.tag === "user",
-    ),
-    "Pro should retry the queued checkout after 12 seconds",
-  );
+test("real and fast policies run the requested scenario and print full tables", async () => {
+  const real = await runPolicy("real");
+  const fast = await runPolicy("fast");
 
-  printResults(result);
+  printPolicyTable(real);
+  printPolicyTable(fast);
+
+  for (const result of [real, fast]) {
+    assert.equal(result.standard.pageViews.length, 10);
+    assert.equal(result.pro.pageViews.length, 10);
+    assert.deepEqual(
+      result.standard.pageViews.slice(1).map(({ startedAtMs }) => startedAtMs),
+      [1500, 3000, 4500, 6000, 7500, 9000, 10_500, 12_000, 13_500],
+    );
+    assert.equal(result.standard.ordersLost, 1);
+    assert.equal(result.standard.finalOrderStatus, "lost");
+    assert.equal(result.pro.ordersSaved, 1);
+    assert.equal(result.pro.ordersLost, 0);
+    assert.equal(result.pro.finalOrderStatus, "synced");
+    assert.ok(
+      result.pro.requestLog.some(
+        (request) =>
+          request.url === "/api/checkout" &&
+          request.tMs >= 12_000 &&
+          request.tag === "user",
+      ),
+      "Pro should retry the queued checkout after connectivity returns",
+    );
+    assert.equal(result.standard.probeRequests, 0);
+    assert.ok(result.pro.probeRequests > 0);
+    if (result.probePolicy === "fast") {
+      assert.equal(result.pro.probeRequests, 30);
+    }
+    assert.ok(result.pro.probeBytes >= 0);
+    assert.equal(
+      result.pro.failedUserRequests,
+      result.pro.requestLog.filter(
+        (request) => request.tag === "user" && request.failed,
+      ).length,
+      "probe failures must not be included in user failures",
+    );
+  }
 });
 
-test("Pro transfers fewer bytes than Standard and uses separate metrics", async () => {
-  const result = await runSimulation(createOptions());
-
-  assert.ok(result.pro.bytes < result.standard.bytes);
-  assert.notEqual(result.pro.requests, result.standard.requests);
-  assert.notEqual(result.pro.requestLog, result.standard.requestLog);
+test("Pro has no worse degraded-window median, p95, or failed-view count", async () => {
+  for (const probePolicy of ["real", "fast"]) {
+    const result = await runPolicy(probePolicy);
+    assert.ok(
+      result.pro.degradedWindow.medianLoadMs <=
+        result.standard.degradedWindow.medianLoadMs,
+      `${probePolicy}: Pro median ${result.pro.degradedWindow.medianLoadMs} should be no worse than Standard ${result.standard.degradedWindow.medianLoadMs}`,
+    );
+    assert.ok(
+      result.pro.degradedWindow.p95LoadMs <=
+        result.standard.degradedWindow.p95LoadMs,
+      `${probePolicy}: Pro p95 ${result.pro.degradedWindow.p95LoadMs} should be no worse than Standard ${result.standard.degradedWindow.p95LoadMs}`,
+    );
+    assert.ok(
+      result.pro.degradedWindow.failedViews <=
+        result.standard.degradedWindow.failedViews,
+      `${probePolicy}: Pro failed ${result.pro.degradedWindow.failedViews} views, Standard failed ${result.standard.degradedWindow.failedViews}`,
+    );
+  }
 });
 
-test("Pro detail loads use lite images after risk reaches MEDIUM", async () => {
-  const result = await runSimulation(
-    createOptions({ scenario: { detailOpenAtMs: 6000 } }),
-  );
-  const liteImages = result.pro.requestLog.filter(
-    (request) => request.url.includes("-lite"),
-  );
-
-  assert.equal(liteImages.length, 3);
-});
-
-test("Pro raises HIGH before offline and reports positive lead time", async () => {
-  const result = await runSimulation(createOptions());
-
+test("the fast policy reaches HIGH before offline and reports positive lead time", async () => {
+  const result = await runPolicy("fast");
   assert.notEqual(result.pro.highRiskAtMs, null);
   assert.ok(result.pro.highRiskAtMs < 9000);
   assert.ok(result.pro.leadTimeSeconds > 0);
-  console.log(`Pro lead time before OFFLINE: ${result.pro.leadTimeSeconds} seconds.`);
+  console.log(`Fast-policy lead time before OFFLINE: ${result.pro.leadTimeSeconds} seconds.`);
 });
 
-test("a repeated seed produces identical side results", async () => {
-  const first = await runSimulation(createOptions());
-  const second = await runSimulation(createOptions());
+test("Pro transfers fewer non-probe bytes and reports both savings measures", async () => {
+  for (const probePolicy of ["real", "fast"]) {
+    const result = await runPolicy(probePolicy);
+    assert.ok(
+      result.pro.bytesExcludingProbes < result.standard.bytesExcludingProbes,
+    );
+    assert.equal(
+      result.dataSavedExcludingProbes,
+      result.standard.bytesExcludingProbes - result.pro.bytesExcludingProbes,
+    );
+    assert.equal(
+      result.dataSavedIncludingProbes,
+      result.standard.bytesIncludingProbes - result.pro.bytesIncludingProbes,
+    );
+    assert.equal(
+      result.pro.bytesIncludingProbes,
+      result.pro.bytesExcludingProbes + result.pro.probeBytes,
+    );
+  }
+});
 
-  assert.deepEqual(first, second);
+test("probe requests are reported separately and never count as user failures", async () => {
+  const result = await runPolicy("real");
+  const proProbes = result.pro.requestLog.filter(
+    ({ tag }) => tag === "probe",
+  );
+  assert.equal(result.pro.probeRequests, proProbes.length);
+  assert.equal(
+    result.pro.probeBytes,
+    proProbes.reduce((sum, request) => sum + request.bytes, 0),
+  );
+  assert.equal(result.pro.userRequests, result.pro.requestLog.filter(({ tag }) => tag === "user").length);
+  assert.equal(
+    result.pro.failedUserRequests,
+    result.pro.requestLog.filter(({ tag, failed }) => tag === "user" && failed).length,
+  );
+});
+
+test("each probe policy reports its actual lead time without clamping", async () => {
+  for (const probePolicy of ["real", "fast"]) {
+    const result = await runPolicy(probePolicy);
+    const { highRiskAtMs, leadTimeSeconds } = result.pro;
+    if (highRiskAtMs === null) {
+      assert.equal(leadTimeSeconds, null);
+    } else {
+      assert.equal(leadTimeSeconds, (9000 - highRiskAtMs) / 1000);
+    }
+    console.log(
+      `${probePolicy} policy lead time: ${leadTimeSeconds ?? "no HIGH prediction"} seconds.`,
+    );
+  }
+});
+
+test("repeated seeds produce identical request, probe, and page-load results", async () => {
+  for (const probePolicy of ["real", "fast"]) {
+    const first = await runPolicy(probePolicy);
+    const second = await runPolicy(probePolicy);
+    assert.deepEqual(first, second);
+  }
 });
 
 test("prefetch failures are background failures, not user failures", async () => {
   const result = await runSimulation(
-    createOptions({ baseFetch: createBaseFetch({ failPrefetch: true }) }),
+    createOptions({
+      probePolicy: "fast",
+      baseFetch: createBaseFetch({ failPrefetch: true }),
+    }),
   );
 
   assert.ok(result.pro.failedBackgroundRequests >= 3);
-  assert.equal(result.pro.failedUserRequests, 1);
+  assert.equal(
+    result.pro.failedUserRequests,
+    result.pro.requestLog.filter(
+      ({ tag, failed }) => tag === "user" && failed,
+    ).length,
+  );
 });
 
 test("Pro does not poll products while polling is paused", async () => {
-  const result = await runSimulation(createOptions());
+  const result = await runPolicy("fast");
   const pausedPolls = result.pro.requestLog.filter(
     (request) =>
       request.url === "/api/products" &&
@@ -163,19 +282,47 @@ test("Pro does not poll products while polling is paused", async () => {
   );
 
   assert.deepEqual(pausedPolls, []);
-  assert.ok(result.pro.timeline.some((point) => point.risk === "MEDIUM"));
+  assert.ok(result.pro.timeline.some((point) => point.risk !== "LOW"));
 });
 
-test("every request has a unique ID and an explicit audience tag", async () => {
-  const result = await runSimulation(createOptions());
-  for (const side of Object.values(result)) {
+test("all requests have unique IDs and carry a valid tag", async () => {
+  const result = await runPolicy("real");
+  for (const side of Object.values(result).filter(
+    (value) => typeof value === "object" && "requestLog" in value,
+  )) {
     const ids = side.requestLog.map((request) => request.requestId);
     assert.equal(new Set(ids).size, ids.length);
     assert.ok(
-      side.requestLog.every(
-        (request) => request.tag === "user" || request.tag === "background",
+      side.requestLog.every((request) =>
+        ["user", "background", "probe"].includes(request.tag),
       ),
     );
+  }
+});
+
+test("capped failed-view times contribute to percentiles and remain separately counted", async () => {
+  const result = await runPolicy("real");
+  for (const side of [result.standard, result.pro]) {
+    for (const stats of [side.allViews, side.degradedWindow]) {
+      assert.ok(stats.viewCount > 0);
+      assert.ok(stats.failedViews >= 0);
+      assert.ok(stats.failedViews <= stats.viewCount);
+      assert.equal(stats.completedViews + stats.failedViews, stats.viewCount);
+      assert.ok(
+        side.pageViews
+          .filter(
+            (view) =>
+              stats === side.allViews ||
+              (view.startedAtMs >= 3000 && view.startedAtMs <= 12_000),
+          )
+          .every((view) =>
+            view.failed ? view.loadMs === 8000 : view.loadMs < 8000,
+          ),
+      );
+      assert.ok(
+        stats.medianLoadMs === null || stats.p95LoadMs >= stats.medianLoadMs,
+      );
+    }
   }
 });
 

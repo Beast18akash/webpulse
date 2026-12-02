@@ -4,11 +4,7 @@ import {
   type PredictorState,
   type Risk,
 } from "./dropPredictor";
-import {
-  createMetrics,
-  wrapFetch,
-  type Metrics,
-} from "./metrics";
+import { createMetrics, wrapFetch, type Metrics } from "./metrics";
 import {
   createOfflineQueue,
   type OfflineOrder,
@@ -23,7 +19,8 @@ import {
 } from "./simulatedNetwork";
 
 export type SimulatorSide = "standard" | "pro";
-export type RequestTag = "user" | "background";
+export type RequestTag = "user" | "background" | "probe";
+export type ProbePolicy = "real" | "fast";
 
 export type SimulationProduct = {
   id: string;
@@ -33,11 +30,11 @@ export type SimulationProduct = {
 
 export type SimulationScenario = {
   products: SimulationProduct[];
-  detailProductIds: string[];
+  prefetchProductIds: string[];
   durationMs: number;
-  sampleIntervalMs: number;
   pollIntervalMs: number;
-  detailOpenAtMs: number;
+  detailStartMs: number;
+  detailIntervalMs: number;
   checkoutAtMs: number;
   productsPath: string;
   productPathPrefix: string;
@@ -51,6 +48,7 @@ export type SimulationOptions = {
   now?: () => number;
   sleep?: SimulatedSleep;
   seed?: number;
+  probePolicy?: ProbePolicy;
   scenario?: Partial<SimulationScenario>;
 };
 
@@ -66,15 +64,43 @@ export type SimulationRequestRecord = {
   url: string;
   tag: RequestTag;
   tMs: number;
+  completedAtMs: number;
+  bytes: number;
+  failed: boolean;
   pollPaused: boolean;
+};
+
+export type SimulationPageView = {
+  path: string;
+  startedAtMs: number;
+  loadMs: number;
+  failed: boolean;
+};
+
+export type PageViewStatistics = {
+  viewCount: number;
+  medianLoadMs: number | null;
+  p95LoadMs: number | null;
+  successOnlyMedianLoadMs: number | null;
+  completedViews: number;
+  failedViews: number;
 };
 
 export type SimulationSideResult = {
   requests: number;
+  userRequests: number;
+  backgroundRequests: number;
   failedUserRequests: number;
   failedBackgroundRequests: number;
+  probeRequests: number;
+  probeBytes: number;
   bytes: number;
+  bytesIncludingProbes: number;
+  bytesExcludingProbes: number;
   timeToUsable: number | null;
+  allViews: PageViewStatistics;
+  degradedWindow: PageViewStatistics;
+  pageViews: SimulationPageView[];
   ordersSaved: number;
   ordersLost: number;
   finalOrderStatus: string | null;
@@ -85,8 +111,11 @@ export type SimulationSideResult = {
 };
 
 export type SimulationResult = {
+  probePolicy: ProbePolicy;
   standard: SimulationSideResult;
   pro: SimulationSideResult;
+  dataSavedIncludingProbes: number;
+  dataSavedExcludingProbes: number;
 };
 
 const DEFAULT_PRODUCTS: SimulationProduct[] = [
@@ -104,11 +133,11 @@ const DEFAULT_PRODUCTS: SimulationProduct[] = [
 
 const DEFAULT_SCENARIO: SimulationScenario = {
   products: DEFAULT_PRODUCTS,
-  detailProductIds: DEFAULT_PRODUCTS.slice(0, 3).map(({ id }) => id),
+  prefetchProductIds: DEFAULT_PRODUCTS.slice(0, 3).map(({ id }) => id),
   durationMs: 15_000,
-  sampleIntervalMs: 500,
   pollIntervalMs: 2000,
-  detailOpenAtMs: 5000,
+  detailStartMs: 1500,
+  detailIntervalMs: 1500,
   checkoutAtMs: 10_000,
   productsPath: "/api/products",
   productPathPrefix: "/api/products/",
@@ -125,10 +154,7 @@ type ScheduledWait = {
   onAbort?: () => void;
 };
 
-function createSimulationClock(
-  startedAt: number,
-  realSleep: SimulatedSleep,
-) {
+function createSimulationClock(startedAt: number, advanceSleep: SimulatedSleep) {
   let elapsedMs = 0;
   const scheduled = new Set<ScheduledWait>();
 
@@ -158,38 +184,47 @@ function createSimulationClock(
     });
   }
 
+  async function drainMicrotasks(): Promise<void> {
+    for (let index = 0; index < 8; index += 1) {
+      await Promise.resolve();
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    for (let index = 0; index < 8; index += 1) {
+      await Promise.resolve();
+    }
+  }
+
   async function advanceTo(targetMs: number): Promise<void> {
     while (true) {
       const nextDue = Math.min(
         ...[...scheduled].map(({ dueAt }) => dueAt),
         Number.POSITIVE_INFINITY,
       );
-      if (nextDue <= targetMs) {
-        if (nextDue > elapsedMs) {
-          await realSleep(nextDue - elapsedMs);
-          elapsedMs = nextDue;
-        }
-
-        const dueWaits = [...scheduled].filter(
-          (wait) => wait.dueAt <= elapsedMs,
-        );
-        for (const wait of dueWaits) {
-          scheduled.delete(wait);
-          wait.signal?.removeEventListener("abort", wait.onAbort!);
-          wait.resolve();
+      if (nextDue > targetMs) {
+        if (targetMs > elapsedMs) {
+          await advanceSleep(targetMs - elapsedMs);
+          elapsedMs = targetMs;
         }
         await drainMicrotasks();
+        if (![...scheduled].some(({ dueAt }) => dueAt <= targetMs)) {
+          return;
+        }
         continue;
       }
 
-      if (targetMs > elapsedMs) {
-        await realSleep(targetMs - elapsedMs);
-        elapsedMs = targetMs;
+      if (nextDue > elapsedMs) {
+        await advanceSleep(nextDue - elapsedMs);
+        elapsedMs = nextDue;
+      }
+      const dueWaits = [...scheduled].filter(
+        (wait) => wait.dueAt <= elapsedMs,
+      );
+      for (const wait of dueWaits) {
+        scheduled.delete(wait);
+        wait.signal?.removeEventListener("abort", wait.onAbort!);
+        wait.resolve();
       }
       await drainMicrotasks();
-      if (![...scheduled].some(({ dueAt }) => dueAt <= targetMs)) {
-        return;
-      }
     }
   }
 
@@ -200,16 +235,6 @@ function createSimulationClock(
       await advanceTo(nextDue);
     }
     await drainMicrotasks();
-  }
-
-  async function drainMicrotasks(): Promise<void> {
-    for (let index = 0; index < 8; index += 1) {
-      await Promise.resolve();
-    }
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    for (let index = 0; index < 8; index += 1) {
-      await Promise.resolve();
-    }
   }
 
   return {
@@ -242,9 +267,9 @@ function createMemoryStore(): QueueStore {
 function validateScenario(scenario: SimulationScenario): void {
   if (
     scenario.durationMs <= 0 ||
-    scenario.sampleIntervalMs <= 0 ||
     scenario.pollIntervalMs <= 0 ||
-    scenario.detailOpenAtMs < 0 ||
+    scenario.detailIntervalMs <= 0 ||
+    scenario.detailStartMs < 0 ||
     scenario.checkoutAtMs < 0
   ) {
     throw new Error("Simulation scenario timings must be positive.");
@@ -252,8 +277,9 @@ function validateScenario(scenario: SimulationScenario): void {
   if (scenario.products.length === 0) {
     throw new Error("The simulation scenario needs at least one product.");
   }
-  if (scenario.detailProductIds.some((id) => !scenario.products.some((product) => product.id === id))) {
-    throw new Error("Every detail product ID must exist in the scenario products.");
+  const productIds = new Set(scenario.products.map(({ id }) => id));
+  if (scenario.prefetchProductIds.some((id) => !productIds.has(id))) {
+    throw new Error("Every prefetch product ID must exist in the scenario products.");
   }
 }
 
@@ -264,20 +290,39 @@ type SideState = {
   queue?: ReturnType<typeof createOfflineQueue>;
   requestLog: SimulationRequestRecord[];
   timeline: SimulationTimelinePoint[];
+  pageViews: SimulationPageView[];
   requestNumber: number;
-  failedUserRequests: number;
-  failedBackgroundRequests: number;
   pollPaused: boolean;
   liteImages: boolean;
   prefetched: boolean;
   samples: Array<number | null>;
   predictorState: PredictorState;
   risk: Risk;
+  latestSample: number | null;
+  queueFlushTriggered: boolean;
   highRiskAtMs: number | null;
   ordersSaved: number;
   ordersLost: number;
   finalOrderStatus: string | null;
   timeToUsable: number | null;
+  probeIntervalMs: number;
+};
+
+const OFFLINE_START_MS = 9000;
+const RETURN_TO_NETWORK_MS = 12_000;
+const PROBE_TIMEOUT_MS = 3000;
+const NORMAL_PROBE_INTERVAL_MS = 2000;
+const FAST_PROBE_INTERVAL_MS = 1000;
+const QUICK_PROBE_INTERVAL_MS = 500;
+const SLOW_SAMPLE_THRESHOLD_MS = 150;
+const PAGE_VIEW_TIMEOUT_MS = 8000;
+const DEGRADED_VIEW_START_MS = 3000;
+const DEGRADED_VIEW_END_MS = 12_000;
+// Pro-only probes and prefetches must not shift paired user failure outcomes.
+const TAG_SEED_OFFSETS: Record<RequestTag, number> = {
+  user: 0,
+  background: 0x9e3779b9,
+  probe: 0x85ebca6b,
 };
 
 export async function runSimulation(
@@ -287,15 +332,20 @@ export async function runSimulation(
     ...DEFAULT_SCENARIO,
     ...options.scenario,
     products: options.scenario?.products ?? DEFAULT_SCENARIO.products,
-    detailProductIds:
-      options.scenario?.detailProductIds ??
-      DEFAULT_SCENARIO.detailProductIds,
+    prefetchProductIds:
+      options.scenario?.prefetchProductIds ??
+      (options.scenario?.products
+        ? options.scenario.products.slice(0, 3).map(({ id }) => id)
+        : DEFAULT_SCENARIO.prefetchProductIds),
   };
+  const probePolicy = options.probePolicy ?? "real";
   validateScenario(scenario);
+  if (probePolicy !== "real" && probePolicy !== "fast") {
+    throw new Error(`Unknown probe policy: ${String(probePolicy)}`);
+  }
 
-  const startedAt = (options.now ?? Date.now)();
   const clock = createSimulationClock(
-    startedAt,
+    (options.now ?? Date.now)(),
     options.sleep ??
       ((milliseconds) =>
         new Promise((resolve) => setTimeout(resolve, milliseconds))),
@@ -318,20 +368,25 @@ export async function runSimulation(
       store: createMemoryStore(),
       requestLog: [],
       timeline: [],
+      pageViews: [],
       requestNumber: 0,
-      failedUserRequests: 0,
-      failedBackgroundRequests: 0,
       pollPaused: false,
       liteImages: false,
       prefetched: false,
       samples: [],
       predictorState: initialPredictorState(),
       risk: "LOW",
+      latestSample: null,
+      queueFlushTriggered: false,
       highRiskAtMs: null,
       ordersSaved: 0,
       ordersLost: 0,
       finalOrderStatus: null,
       timeToUsable: null,
+      probeIntervalMs:
+        probePolicy === "fast"
+          ? QUICK_PROBE_INTERVAL_MS
+          : NORMAL_PROBE_INTERVAL_MS,
     };
   }
 
@@ -342,13 +397,35 @@ export async function runSimulation(
   }
 
   function createMeasuredFetch(side: SideState) {
-    const simulatedFetch = createSimulatedFetch(
-      baseFetch,
-      () => clock.elapsed(),
-      seed,
-      clock.sleep,
-    );
-    return wrapFetch(side.metrics, simulatedFetch as typeof fetch);
+    const simulatedFetches: Record<RequestTag, FetchFunction> = {
+      user: createSimulatedFetch(
+        baseFetch,
+        () => clock.elapsed(),
+        seed + TAG_SEED_OFFSETS.user,
+        clock.sleep,
+      ),
+      background: createSimulatedFetch(
+        baseFetch,
+        () => clock.elapsed(),
+        seed + TAG_SEED_OFFSETS.background,
+        clock.sleep,
+      ),
+      probe: createSimulatedFetch(
+        baseFetch,
+        () => clock.elapsed(),
+        seed + TAG_SEED_OFFSETS.probe,
+        clock.sleep,
+      ),
+    };
+    const routedFetch: typeof fetch = (input, init) => {
+      const requestTag = new Headers(init?.headers).get("X-Request-Tag");
+      const tag: RequestTag =
+        requestTag === "probe" || requestTag === "background"
+          ? requestTag
+          : "user";
+      return simulatedFetches[tag](input, init);
+    };
+    return wrapFetch(side.metrics, routedFetch);
   }
 
   const measuredFetches: Record<SimulatorSide, typeof fetch> = {
@@ -363,58 +440,101 @@ export async function runSimulation(
     init: RequestInit = {},
   ): Promise<Response> {
     side.requestNumber += 1;
-    const requestId = `${side.name}-${side.requestNumber}`;
-    const headers = new Headers(init.headers);
-    headers.set("X-Request-ID", requestId);
-    headers.set("X-Request-Tag", tag);
-    side.requestLog.push({
-      requestId,
+    const record: SimulationRequestRecord = {
+      requestId: `${side.name}-${side.requestNumber}`,
       url: path,
       tag,
       tMs: clock.elapsed(),
+      completedAtMs: clock.elapsed(),
+      bytes: 0,
+      failed: false,
       pollPaused: side.pollPaused,
-    });
+    };
+    side.requestLog.push(record);
+    const headers = new Headers(init.headers);
+    headers.set("X-Request-ID", record.requestId);
+    headers.set("X-Request-Tag", tag);
 
     try {
       const response = await measuredFetches[side.name](path, {
         ...init,
         headers,
       });
-      if (!response.ok) {
-        recordFailure(side, tag);
-      }
+      record.completedAtMs = clock.elapsed();
+      record.bytes = (await response.clone().arrayBuffer()).byteLength;
+      record.failed = !response.ok;
       return response;
     } catch (error) {
-      recordFailure(side, tag);
+      record.completedAtMs = clock.elapsed();
+      record.failed = true;
       throw error;
     }
   }
 
-  function recordFailure(side: SideState, tag: RequestTag): void {
-    if (tag === "user") {
-      side.failedUserRequests += 1;
-    } else {
-      side.failedBackgroundRequests += 1;
-    }
+  function startPageView(
+    side: SideState,
+    path: string,
+    requestPaths: string[],
+  ): void {
+    const view: SimulationPageView = {
+      path,
+      startedAtMs: clock.elapsed(),
+      loadMs: 0,
+      failed: false,
+    };
+    side.pageViews.push(view);
+
+    const requestController = new AbortController();
+    const timeoutController = new AbortController();
+    const requestResults = requestPaths.map((requestPath) =>
+      request(side, requestPath, "user", {
+        signal: requestController.signal,
+      }),
+    );
+    const allRequests = Promise.allSettled(requestResults).then((results) =>
+      results.every(
+        (result) => result.status === "fulfilled" && result.value.ok,
+      ),
+    );
+    const timedOut = clock
+      .sleep(PAGE_VIEW_TIMEOUT_MS, timeoutController.signal)
+      .then(() => false);
+
+    const viewTask = Promise.race([allRequests, timedOut])
+      .then((allSucceeded) => {
+        view.failed = !allSucceeded;
+        if (allSucceeded) {
+          view.loadMs = clock.elapsed() - view.startedAtMs;
+          if (path === "/" && side.timeToUsable === null) {
+            side.timeToUsable = clock.elapsed();
+            side.metrics.markUsable();
+          }
+        } else {
+          view.loadMs = PAGE_VIEW_TIMEOUT_MS;
+          requestController.abort();
+        }
+      })
+      .finally(() => timeoutController.abort());
+    trackTask(viewTask);
   }
 
   function startHomeLoad(side: SideState): void {
-    const homeRequests = [
-      request(side, scenario.productsPath, "user"),
-      ...scenario.products.map((product) =>
-        request(side, product.hdImage, "user"),
-      ),
-    ];
-    const homeTask = Promise.allSettled(homeRequests).then((results) => {
-      const usable = results.every(
-        (result) => result.status === "fulfilled" && result.value.ok,
-      );
-      if (usable && side.timeToUsable === null) {
-        side.timeToUsable = clock.elapsed();
-        side.metrics.markUsable();
-      }
-    });
-    trackTask(homeTask);
+    startPageView(side, "/", [
+      scenario.productsPath,
+      ...scenario.products.map(({ hdImage }) => hdImage),
+    ]);
+  }
+
+  function startProductDetail(side: SideState, index: number): void {
+    const product = scenario.products[index % scenario.products.length];
+    const image =
+      side.name === "pro" && side.liteImages
+        ? product.liteImage
+        : product.hdImage;
+    startPageView(side, `${scenario.detailPathPrefix}${product.id}`, [
+      `${scenario.productPathPrefix}${product.id}`,
+      image,
+    ]);
   }
 
   function startPoll(side: SideState): void {
@@ -426,20 +546,6 @@ export async function runSimulation(
     );
   }
 
-  function startProductDetails(side: SideState): void {
-    for (const id of scenario.detailProductIds) {
-      const product = scenario.products.find((item) => item.id === id)!;
-      const image = side.name === "pro" && side.liteImages
-        ? product.liteImage
-        : product.hdImage;
-      const detailRequests = [
-        request(side, `${scenario.productPathPrefix}${id}`, "user"),
-        request(side, image, "user"),
-      ];
-      trackTask(Promise.allSettled(detailRequests).then(() => {}));
-    }
-  }
-
   function startPrefetch(side: SideState): void {
     if (
       side.name !== "pro" ||
@@ -449,26 +555,24 @@ export async function runSimulation(
       return;
     }
     side.prefetched = true;
-    for (const id of scenario.detailProductIds) {
+    for (const id of scenario.prefetchProductIds) {
       trackTask(
-        request(
-          side,
-          `${scenario.detailPathPrefix}${id}`,
-          "background",
-        ).then(() => {}),
+        request(side, `${scenario.detailPathPrefix}${id}`, "background").then(
+          () => {},
+        ),
       );
     }
   }
 
   function updateRisk(side: SideState, sample: number | null): void {
     const previousRisk = side.risk;
-    side.samples.push(sample);
-    side.samples = side.samples.slice(-6);
+    side.latestSample = sample;
+    side.samples = [...side.samples, sample].slice(-6);
     const prediction = predict(
       side.samples,
       side.predictorState,
       clock.elapsed(),
-      scenario.sampleIntervalMs,
+      side.probeIntervalMs,
     );
     side.predictorState = prediction.next;
     side.risk = prediction.risk;
@@ -486,52 +590,83 @@ export async function runSimulation(
     }
   }
 
-  function startProbe(side: SideState, sampleAtMs: number): void {
-    if (side.name !== "pro") {
-      const condition = getCondition(sampleAtMs);
-      side.timeline.push({
-        tMs: sampleAtMs,
-        state: condition.state,
-        latencyMs: condition.latencyMs,
-        risk: "LOW",
-      });
-      return;
+  function selectNextProbeInterval(side: SideState): number {
+    if (probePolicy === "fast") {
+      return QUICK_PROBE_INTERVAL_MS;
     }
+    return side.risk !== "LOW" ||
+      side.latestSample === null ||
+      side.latestSample > SLOW_SAMPLE_THRESHOLD_MS
+      ? FAST_PROBE_INTERVAL_MS
+      : NORMAL_PROBE_INTERVAL_MS;
+  }
 
-    const requestStartedAt = clock.elapsed();
-    const initialCondition = getCondition(requestStartedAt);
-    const probeTask = request(side, scenario.pingPath, "background")
+  function startProbe(
+    side: SideState,
+    warmup: boolean,
+  ): Promise<void> {
+    const startedAt = clock.elapsed();
+    const requestController = new AbortController();
+    const timeoutController = new AbortController();
+    const requestPromise = request(side, scenario.pingPath, "probe", {
+      method: "HEAD",
+      cache: "no-store",
+      signal: requestController.signal,
+    }).then((response) => response.ok);
+    const timeoutPromise = clock
+      .sleep(PROBE_TIMEOUT_MS, timeoutController.signal)
       .then(() => {
-        const sampledAtMs = clock.elapsed();
-        const sample = Math.max(0, sampledAtMs - requestStartedAt);
-        const condition = getCondition(sampledAtMs);
-        updateRisk(side, sample);
+        requestController.abort();
+        return false;
+      });
+
+    const probeTask = Promise.race([requestPromise, timeoutPromise])
+      .then((success) => {
+        const sampledAt = clock.elapsed();
+        const sample = success ? Math.max(0, sampledAt - startedAt) : null;
+        if (!warmup) {
+          updateRisk(side, sample);
+        } else {
+          side.latestSample = sample;
+        }
+        const condition = getCondition(sampledAt);
         side.timeline.push({
-          tMs: sampledAtMs,
+          tMs: sampledAt,
           state: condition.state,
           latencyMs: sample,
           risk: side.risk,
         });
-        if (
-          sampleAtMs >= 12_000 &&
-          initialCondition.state === "4G" &&
-          side.queue
-        ) {
-          return side.queue.flush();
-        }
+        return sample;
       })
       .catch(() => {
-        const sampledAtMs = clock.elapsed();
-        const condition = getCondition(sampledAtMs);
-        updateRisk(side, null);
+        const sampledAt = clock.elapsed();
+        if (!warmup) {
+          updateRisk(side, null);
+        } else {
+          side.latestSample = null;
+        }
+        const condition = getCondition(sampledAt);
         side.timeline.push({
-          tMs: sampledAtMs,
+          tMs: sampledAt,
           state: condition.state,
           latencyMs: null,
           risk: side.risk,
         });
-      });
-    trackTask(probeTask);
+        return null;
+      })
+      .finally(() => timeoutController.abort());
+
+    return probeTask.then((sample) => {
+      const sampledAt = clock.elapsed();
+      const onlineAgain =
+        sample !== null &&
+        sampledAt >= RETURN_TO_NETWORK_MS &&
+        getCondition(sampledAt).state !== "OFFLINE";
+      if (onlineAgain && side.queue && !side.queueFlushTriggered) {
+        side.queueFlushTriggered = true;
+        return side.queue.flush();
+      }
+    });
   }
 
   async function checkoutStandard(side: SideState): Promise<void> {
@@ -554,12 +689,8 @@ export async function runSimulation(
           checkoutRequest,
         );
         if (response.status < 500 || attempt === 1) {
-          if (response.ok) {
-            side.finalOrderStatus = "confirmed";
-          } else {
-            side.finalOrderStatus = "lost";
-            side.ordersLost = 1;
-          }
+          side.finalOrderStatus = response.ok ? "confirmed" : "lost";
+          side.ordersLost = response.ok ? 0 : 1;
           return;
         }
       } catch {
@@ -569,7 +700,6 @@ export async function runSimulation(
           return;
         }
       }
-
       await clock.sleep(500);
     }
   }
@@ -584,17 +714,16 @@ export async function runSimulation(
       optionsOrCallback: LockOptions | LockGrantedCallback<T>,
       callback?: LockGrantedCallback<T>,
     ) => {
-      const grant = typeof optionsOrCallback === "function"
-        ? optionsOrCallback
-        : callback;
+      const grant =
+        typeof optionsOrCallback === "function"
+          ? optionsOrCallback
+          : callback;
       if (!grant) {
         throw new Error("The simulator lock callback is missing.");
       }
       return grant(lock);
     };
-    return {
-      request,
-    };
+    return { request };
   }
 
   function configureProQueue(side: SideState): void {
@@ -634,41 +763,106 @@ export async function runSimulation(
         if (result.kind === "queued" || result.kind === "synced") {
           side.ordersSaved = 1;
         }
-      })
-      .catch((error: unknown) => {
-        console.error("Pro simulator checkout failed.", error);
       });
     trackTask(checkoutTask);
   }
 
+  const fixedEvents: Array<{ at: number; type: "poll" | "detail" | "checkout"; index?: number }> = [];
+  for (let at = scenario.pollIntervalMs; at < scenario.durationMs; at += scenario.pollIntervalMs) {
+    fixedEvents.push({ at, type: "poll" });
+  }
+  for (
+    let at = scenario.detailStartMs, index = 0;
+    at <= 13_500 && at < scenario.durationMs;
+    at += scenario.detailIntervalMs, index += 1
+  ) {
+    fixedEvents.push({ at, type: "detail", index });
+  }
+  if (scenario.checkoutAtMs < scenario.durationMs) {
+    fixedEvents.push({ at: scenario.checkoutAtMs, type: "checkout" });
+  }
+  fixedEvents.sort((left, right) => left.at - right.at);
+
   configureProQueue(sides.pro);
   startHomeLoad(sides.standard);
   startHomeLoad(sides.pro);
+  let nextProbeAt: number | null = 0;
+  let probeInFlight = false;
+  let probeWarmup = true;
+  let eventIndex = 0;
 
-  for (
-    let sampleAtMs = 0;
-    sampleAtMs < scenario.durationMs;
-    sampleAtMs += scenario.sampleIntervalMs
-  ) {
-    await clock.advanceTo(sampleAtMs);
-    startProbe(sides.standard, sampleAtMs);
-    startProbe(sides.pro, sampleAtMs);
+  while (true) {
+    const nextFixedAt = fixedEvents[eventIndex]?.at ?? Number.POSITIVE_INFINITY;
+    const nextAt = Math.min(
+      nextFixedAt,
+      probeInFlight ? Number.POSITIVE_INFINITY : (nextProbeAt ?? Number.POSITIVE_INFINITY),
+      scenario.durationMs,
+    );
+    await clock.advanceTo(nextAt);
 
-    if (sampleAtMs > 0 && sampleAtMs % scenario.pollIntervalMs === 0) {
-      startPoll(sides.standard);
-      startPoll(sides.pro);
+    while (fixedEvents[eventIndex]?.at === nextAt) {
+      const event = fixedEvents[eventIndex];
+      eventIndex += 1;
+      if (event.type === "poll") {
+        startPoll(sides.standard);
+        startPoll(sides.pro);
+      } else if (event.type === "detail") {
+        startProductDetail(sides.standard, event.index ?? 0);
+        startProductDetail(sides.pro, event.index ?? 0);
+      } else {
+        trackTask(checkoutStandard(sides.standard));
+        startProCheckout(sides.pro);
+      }
     }
-    if (sampleAtMs === scenario.detailOpenAtMs) {
-      startProductDetails(sides.standard);
-      startProductDetails(sides.pro);
+
+    if (nextProbeAt === nextAt && nextAt < scenario.durationMs) {
+      const isRealPolicy = probePolicy === "real";
+      if (isRealPolicy) {
+        nextProbeAt = null;
+        probeInFlight = true;
+      } else {
+        sides.pro.probeIntervalMs = QUICK_PROBE_INTERVAL_MS;
+        nextProbeAt = nextAt + QUICK_PROBE_INTERVAL_MS;
+      }
+
+      const warmup = isRealPolicy && probeWarmup;
+      if (isRealPolicy) {
+        probeWarmup = false;
+      }
+      const task = startProbe(sides.pro, warmup);
+      if (isRealPolicy) {
+        trackTask(
+          task.finally(() => {
+            probeInFlight = false;
+            const interval = warmup
+              ? NORMAL_PROBE_INTERVAL_MS
+              : selectNextProbeInterval(sides.pro);
+            sides.pro.probeIntervalMs = interval;
+            nextProbeAt = clock.elapsed() + interval;
+          }),
+        );
+      } else {
+        trackTask(task);
+      }
     }
-    if (sampleAtMs === scenario.checkoutAtMs) {
-      trackTask(checkoutStandard(sides.standard));
-      startProCheckout(sides.pro);
+
+    if (nextAt >= scenario.durationMs) {
+      break;
     }
   }
 
-  await clock.advanceTo(scenario.durationMs);
+  const standardTimeline: SimulationTimelinePoint[] = [];
+  for (let tMs = 0; tMs <= scenario.durationMs; tMs += QUICK_PROBE_INTERVAL_MS) {
+    const condition = getCondition(tMs);
+    standardTimeline.push({
+      tMs,
+      state: condition.state,
+      latencyMs: condition.state === "OFFLINE" ? null : condition.latencyMs,
+      risk: "LOW",
+    });
+  }
+  sides.standard.timeline = standardTimeline;
+
   await clock.drain();
   while (pendingTasks.size > 0) {
     await Promise.all([...pendingTasks]);
@@ -688,29 +882,99 @@ export async function runSimulation(
     side.timeline.sort((left, right) => left.tMs - right.tMs);
   }
 
-  const standard = createSideResult(sides.standard, null);
-  const pro = createSideResult(sides.pro, 9000);
-  return { standard, pro };
+  const standard = createSideResult(sides.standard);
+  const pro = createSideResult(sides.pro);
+  return {
+    probePolicy,
+    standard,
+    pro,
+    dataSavedIncludingProbes:
+      standard.bytesIncludingProbes - pro.bytesIncludingProbes,
+    dataSavedExcludingProbes:
+      standard.bytesExcludingProbes - pro.bytesExcludingProbes,
+  };
 }
 
-function createSideResult(
-  side: SideState,
-  offlineAtMs: number | null,
-): SimulationSideResult {
+function percentile(values: number[], fraction: number): number | null {
+  if (values.length === 0) {
+    return null;
+  }
+  const ordered = [...values].sort((left, right) => left - right);
+  const rank = Math.max(1, Math.ceil(fraction * ordered.length));
+  return ordered[rank - 1];
+}
+
+function getViewStatistics(views: SimulationPageView[]): PageViewStatistics {
+  const loadTimes = views
+    .map(({ loadMs }) => loadMs)
+    .sort((left, right) => left - right);
+  const successfulLoadTimes = views
+    .filter((view) => !view.failed)
+    .map(({ loadMs }) => loadMs)
+    .sort((left, right) => left - right);
+
+  function median(values: number[]): number | null {
+    if (values.length === 0) {
+      return null;
+    }
+    const middle = Math.floor(values.length / 2);
+    return values.length % 2 === 0
+      ? (values[middle - 1] + values[middle]) / 2
+      : values[middle];
+  }
+
   return {
-    requests: side.metrics.snapshot().requests,
-    failedUserRequests: side.failedUserRequests,
-    failedBackgroundRequests: side.failedBackgroundRequests,
-    bytes: side.metrics.snapshot().bytes,
+    viewCount: views.length,
+    medianLoadMs: median(loadTimes),
+    p95LoadMs: percentile(loadTimes, 0.95),
+    successOnlyMedianLoadMs: median(successfulLoadTimes),
+    completedViews: successfulLoadTimes.length,
+    failedViews: views.filter((view) => view.failed).length,
+  };
+}
+
+function createSideResult(side: SideState): SimulationSideResult {
+  const requests = side.requestLog.filter(({ tag }) => tag !== "probe");
+  const probes = side.requestLog.filter(({ tag }) => tag === "probe");
+  const degradedViews = side.pageViews.filter(
+    ({ startedAtMs }) =>
+      startedAtMs >= DEGRADED_VIEW_START_MS &&
+      startedAtMs <= DEGRADED_VIEW_END_MS,
+  );
+  const totalBytes = side.requestLog.reduce(
+    (sum, request) => sum + request.bytes,
+    0,
+  );
+  const probeBytes = probes.reduce((sum, request) => sum + request.bytes, 0);
+  const userRequests = requests.filter(({ tag }) => tag === "user");
+  const backgroundRequests = requests.filter(
+    ({ tag }) => tag === "background",
+  );
+
+  return {
+    requests: requests.length,
+    userRequests: userRequests.length,
+    backgroundRequests: backgroundRequests.length,
+    failedUserRequests: userRequests.filter(({ failed }) => failed).length,
+    failedBackgroundRequests: backgroundRequests.filter(({ failed }) => failed)
+      .length,
+    probeRequests: probes.length,
+    probeBytes,
+    bytes: totalBytes,
+    bytesIncludingProbes: totalBytes,
+    bytesExcludingProbes: totalBytes - probeBytes,
     timeToUsable: side.timeToUsable,
+    allViews: getViewStatistics(side.pageViews),
+    degradedWindow: getViewStatistics(degradedViews),
+    pageViews: side.pageViews,
     ordersSaved: side.ordersSaved,
     ordersLost: side.ordersLost,
     finalOrderStatus: side.finalOrderStatus,
     highRiskAtMs: side.highRiskAtMs,
     leadTimeSeconds:
-      offlineAtMs !== null && side.highRiskAtMs !== null
-        ? (offlineAtMs - side.highRiskAtMs) / 1000
-        : null,
+      side.highRiskAtMs === null
+        ? null
+        : (OFFLINE_START_MS - side.highRiskAtMs) / 1000,
     timeline: side.timeline,
     requestLog: side.requestLog,
   };
