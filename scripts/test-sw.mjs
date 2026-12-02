@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import test from "node:test";
 
@@ -37,24 +38,29 @@ test("API, non-GET, cross-origin, and range requests are not handled", () => {
   const crossOrigin = request("https://other.example/simulator");
   assert.equal(shouldHandle(crossOrigin.request, crossOrigin.url, origin), false);
 
-  const range = request("/products/smartphone-hd.svg", {
+  const range = request("/products/smartphone-hd.jpg", {
     headers: { Range: "bytes=0-10" },
   });
   assert.equal(shouldHandle(range.request, range.url, origin), false);
 });
 
-test("static assets and product SVGs use their cache-first caches", () => {
+test("static assets and product JPEGs use their cache-first caches", async () => {
   const staticAsset = request("/_next/static/chunks/app.js");
   assert.equal(
     getStrategy(staticAsset.request, staticAsset.url),
     "cache-first-static",
   );
 
-  const image = request("/products/smartphone-hd.svg");
+  const image = request("/products/smartphone-hd.jpg");
   assert.equal(
     getStrategy(image.request, image.url),
     "cache-first-images",
   );
+  const workerSource = await readFile(
+    new URL("../public/sw.js", import.meta.url),
+    "utf8",
+  );
+  assert.match(workerSource, /const CACHE_VERSION = "v2"/);
 });
 
 test("RSC requests and normal navigations use network-first", () => {

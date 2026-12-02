@@ -146,16 +146,16 @@ export type SimulationProgressSnapshot = {
 };
 
 const DEFAULT_PRODUCTS: SimulationProduct[] = [
-  { id: "smartphone", hdImage: "/products/smartphone-hd.svg", liteImage: "/products/smartphone-lite.svg" },
-  { id: "wireless-earbuds", hdImage: "/products/wireless-earbuds-hd.svg", liteImage: "/products/wireless-earbuds-lite.svg" },
-  { id: "bluetooth-speaker", hdImage: "/products/bluetooth-speaker-hd.svg", liteImage: "/products/bluetooth-speaker-lite.svg" },
-  { id: "power-bank", hdImage: "/products/power-bank-hd.svg", liteImage: "/products/power-bank-lite.svg" },
-  { id: "smart-watch", hdImage: "/products/smart-watch-hd.svg", liteImage: "/products/smart-watch-lite.svg" },
-  { id: "basmati-rice", hdImage: "/products/basmati-rice-hd.svg", liteImage: "/products/basmati-rice-lite.svg" },
-  { id: "whole-wheat-atta", hdImage: "/products/whole-wheat-atta-hd.svg", liteImage: "/products/whole-wheat-atta-lite.svg" },
-  { id: "sunflower-oil", hdImage: "/products/sunflower-oil-hd.svg", liteImage: "/products/sunflower-oil-lite.svg" },
-  { id: "assam-tea", hdImage: "/products/assam-tea-hd.svg", liteImage: "/products/assam-tea-lite.svg" },
-  { id: "digestive-biscuits", hdImage: "/products/digestive-biscuits-hd.svg", liteImage: "/products/digestive-biscuits-lite.svg" },
+  { id: "smartphone", hdImage: "/products/smartphone-hd.jpg", liteImage: "/products/smartphone-lite.jpg" },
+  { id: "wireless-earbuds", hdImage: "/products/wireless-earbuds-hd.jpg", liteImage: "/products/wireless-earbuds-lite.jpg" },
+  { id: "bluetooth-speaker", hdImage: "/products/bluetooth-speaker-hd.jpg", liteImage: "/products/bluetooth-speaker-lite.jpg" },
+  { id: "power-bank", hdImage: "/products/power-bank-hd.jpg", liteImage: "/products/power-bank-lite.jpg" },
+  { id: "smart-watch", hdImage: "/products/smart-watch-hd.jpg", liteImage: "/products/smart-watch-lite.jpg" },
+  { id: "basmati-rice", hdImage: "/products/basmati-rice-hd.jpg", liteImage: "/products/basmati-rice-lite.jpg" },
+  { id: "whole-wheat-atta", hdImage: "/products/whole-wheat-atta-hd.jpg", liteImage: "/products/whole-wheat-atta-lite.jpg" },
+  { id: "sunflower-oil", hdImage: "/products/sunflower-oil-hd.jpg", liteImage: "/products/sunflower-oil-lite.jpg" },
+  { id: "assam-tea", hdImage: "/products/assam-tea-hd.jpg", liteImage: "/products/assam-tea-lite.jpg" },
+  { id: "digestive-biscuits", hdImage: "/products/digestive-biscuits-hd.jpg", liteImage: "/products/digestive-biscuits-lite.jpg" },
 ];
 
 const DEFAULT_SCENARIO: SimulationScenario = {

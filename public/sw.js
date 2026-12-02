@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v1";
+const CACHE_VERSION = "v2";
 const PAGE_CACHE = `pulsecart-pages-${CACHE_VERSION}`;
 const STATIC_CACHE = `pulsecart-static-${CACHE_VERSION}`;
 const IMAGE_CACHE = `pulsecart-images-${CACHE_VERSION}`;
@@ -23,7 +23,7 @@ function getStrategy(request, url) {
   if (url.pathname.startsWith("/_next/static/")) {
     return "cache-first-static";
   }
-  if (/^\/products\/.*\.svg$/i.test(url.pathname)) {
+  if (/^\/products\/.*\.jpg$/i.test(url.pathname)) {
     return "cache-first-images";
   }
   if (isRscRequest(request, url) || request.mode === "navigate") {

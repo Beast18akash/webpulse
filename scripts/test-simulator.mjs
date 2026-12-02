@@ -34,8 +34,8 @@ const PRODUCTS = [
   "digestive-biscuits",
 ].map((id) => ({
   id,
-  hdImage: `/products/${id}-hd.svg`,
-  liteImage: `/products/${id}-lite.svg`,
+  hdImage: `/products/${id}-hd.jpg`,
+  liteImage: `/products/${id}-lite.jpg`,
 }));
 
 function bodyOfSize(size) {

@@ -5,8 +5,8 @@
     "price": 14999,
     "category": "Electronics",
     "description": "A reliable 128GB smartphone with a bright display and all-day battery life.",
-    "hdImage": "/products/smartphone-hd.svg",
-    "liteImage": "/products/smartphone-lite.svg"
+    "hdImage": "/products/smartphone-hd.jpg",
+    "liteImage": "/products/smartphone-lite.jpg"
   },
   {
     "id": "wireless-earbuds",
@@ -14,8 +14,8 @@
     "price": 1799,
     "category": "Electronics",
     "description": "Comfortable wireless earbuds with a built-in microphone and charging case.",
-    "hdImage": "/products/wireless-earbuds-hd.svg",
-    "liteImage": "/products/wireless-earbuds-lite.svg"
+    "hdImage": "/products/wireless-earbuds-hd.jpg",
+    "liteImage": "/products/wireless-earbuds-lite.jpg"
   },
   {
     "id": "bluetooth-speaker",
@@ -23,8 +23,8 @@
     "price": 2499,
     "category": "Electronics",
     "description": "A compact Bluetooth speaker for clear music at home or on the go.",
-    "hdImage": "/products/bluetooth-speaker-hd.svg",
-    "liteImage": "/products/bluetooth-speaker-lite.svg"
+    "hdImage": "/products/bluetooth-speaker-hd.jpg",
+    "liteImage": "/products/bluetooth-speaker-lite.jpg"
   },
   {
     "id": "power-bank",
@@ -32,8 +32,8 @@
     "price": 1899,
     "category": "Electronics",
     "description": "A high-capacity power bank with dual USB output for everyday charging.",
-    "hdImage": "/products/power-bank-hd.svg",
-    "liteImage": "/products/power-bank-lite.svg"
+    "hdImage": "/products/power-bank-hd.jpg",
+    "liteImage": "/products/power-bank-lite.jpg"
   },
   {
     "id": "smart-watch",
@@ -41,8 +41,8 @@
     "price": 3299,
     "category": "Electronics",
     "description": "Track daily activity, workouts and notifications from your wrist.",
-    "hdImage": "/products/smart-watch-hd.svg",
-    "liteImage": "/products/smart-watch-lite.svg"
+    "hdImage": "/products/smart-watch-hd.jpg",
+    "liteImage": "/products/smart-watch-lite.jpg"
   },
   {
     "id": "basmati-rice",
@@ -50,8 +50,8 @@
     "price": 649,
     "category": "Grocery",
     "description": "Long-grain aged basmati rice with a fragrant aroma, ideal for biryani and pulao.",
-    "hdImage": "/products/basmati-rice-hd.svg",
-    "liteImage": "/products/basmati-rice-lite.svg"
+    "hdImage": "/products/basmati-rice-hd.jpg",
+    "liteImage": "/products/basmati-rice-lite.jpg"
   },
   {
     "id": "whole-wheat-atta",
@@ -59,8 +59,8 @@
     "price": 279,
     "category": "Grocery",
     "description": "Stone-ground whole wheat flour for soft rotis and everyday meals.",
-    "hdImage": "/products/whole-wheat-atta-hd.svg",
-    "liteImage": "/products/whole-wheat-atta-lite.svg"
+    "hdImage": "/products/whole-wheat-atta-hd.jpg",
+    "liteImage": "/products/whole-wheat-atta-lite.jpg"
   },
   {
     "id": "sunflower-oil",
@@ -68,8 +68,8 @@
     "price": 159,
     "category": "Grocery",
     "description": "Light, versatile sunflower oil for cooking and frying.",
-    "hdImage": "/products/sunflower-oil-hd.svg",
-    "liteImage": "/products/sunflower-oil-lite.svg"
+    "hdImage": "/products/sunflower-oil-hd.jpg",
+    "liteImage": "/products/sunflower-oil-lite.jpg"
   },
   {
     "id": "assam-tea",
@@ -77,8 +77,8 @@
     "price": 245,
     "category": "Grocery",
     "description": "Strong, full-bodied Assam tea leaves for a rich morning cup.",
-    "hdImage": "/products/assam-tea-hd.svg",
-    "liteImage": "/products/assam-tea-lite.svg"
+    "hdImage": "/products/assam-tea-hd.jpg",
+    "liteImage": "/products/assam-tea-lite.jpg"
   },
   {
     "id": "digestive-biscuits",
@@ -86,7 +86,7 @@
     "price": 95,
     "category": "Grocery",
     "description": "Crunchy whole-wheat digestive biscuits for tea breaks and snacks.",
-    "hdImage": "/products/digestive-biscuits-hd.svg",
-    "liteImage": "/products/digestive-biscuits-lite.svg"
+    "hdImage": "/products/digestive-biscuits-hd.jpg",
+    "liteImage": "/products/digestive-biscuits-lite.jpg"
   }
 ]

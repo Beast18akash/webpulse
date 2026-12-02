@@ -42,6 +42,8 @@ yarn-error.log*
 next-env.d.ts
 
 /reports/live-test-report.md
+/photos-original/
+/reports/photo-check.html
 
 PROJECT_CONTEXT.md
 AGENTS.md
