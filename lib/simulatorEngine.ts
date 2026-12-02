@@ -50,6 +50,7 @@ export type SimulationOptions = {
   seed?: number;
   probePolicy?: ProbePolicy;
   scenario?: Partial<SimulationScenario>;
+  onProgress?: (snapshot: SimulationProgressSnapshot) => void;
 };
 
 export type SimulationTimelinePoint = {
@@ -118,6 +119,32 @@ export type SimulationResult = {
   dataSavedExcludingProbes: number;
 };
 
+export type SimulationTileStatus =
+  | "HD loaded"
+  | "Lite loaded"
+  | "Loading"
+  | "Failed";
+
+export type SimulationProgressSide = {
+  requests: number;
+  failedUserRequests: number;
+  bytesExcludingProbes: number;
+  probeRequests: number;
+  products: Array<{ id: string; status: SimulationTileStatus }>;
+  orderStatus: string;
+  risk: Risk;
+  riskReason: string;
+  highRiskAtMs: number | null;
+};
+
+export type SimulationProgressSnapshot = {
+  elapsedMs: number;
+  durationMs: number;
+  networkState: NetworkState;
+  standard: SimulationProgressSide;
+  pro: SimulationProgressSide;
+};
+
 const DEFAULT_PRODUCTS: SimulationProduct[] = [
   { id: "smartphone", hdImage: "/products/smartphone-hd.svg", liteImage: "/products/smartphone-lite.svg" },
   { id: "wireless-earbuds", hdImage: "/products/wireless-earbuds-hd.svg", liteImage: "/products/wireless-earbuds-lite.svg" },
@@ -154,7 +181,11 @@ type ScheduledWait = {
   onAbort?: () => void;
 };
 
-function createSimulationClock(startedAt: number, advanceSleep: SimulatedSleep) {
+function createSimulationClock(
+  startedAt: number,
+  advanceSleep: SimulatedSleep,
+  onAdvance?: () => void,
+) {
   let elapsedMs = 0;
   const scheduled = new Set<ScheduledWait>();
 
@@ -204,6 +235,7 @@ function createSimulationClock(startedAt: number, advanceSleep: SimulatedSleep) 
         if (targetMs > elapsedMs) {
           await advanceSleep(targetMs - elapsedMs);
           elapsedMs = targetMs;
+          onAdvance?.();
         }
         await drainMicrotasks();
         if (![...scheduled].some(({ dueAt }) => dueAt <= targetMs)) {
@@ -215,6 +247,7 @@ function createSimulationClock(startedAt: number, advanceSleep: SimulatedSleep) 
       if (nextDue > elapsedMs) {
         await advanceSleep(nextDue - elapsedMs);
         elapsedMs = nextDue;
+        onAdvance?.();
       }
       const dueWaits = [...scheduled].filter(
         (wait) => wait.dueAt <= elapsedMs,
@@ -289,6 +322,7 @@ type SideState = {
   store: QueueStore;
   queue?: ReturnType<typeof createOfflineQueue>;
   requestLog: SimulationRequestRecord[];
+  inFlightRequestIds: Set<string>;
   timeline: SimulationTimelinePoint[];
   pageViews: SimulationPageView[];
   requestNumber: number;
@@ -298,12 +332,14 @@ type SideState = {
   samples: Array<number | null>;
   predictorState: PredictorState;
   risk: Risk;
+  riskReason: string;
   latestSample: number | null;
   queueFlushTriggered: boolean;
   highRiskAtMs: number | null;
   ordersSaved: number;
   ordersLost: number;
   finalOrderStatus: string | null;
+  checkoutStatus: string;
   timeToUsable: number | null;
   probeIntervalMs: number;
 };
@@ -349,6 +385,7 @@ export async function runSimulation(
     options.sleep ??
       ((milliseconds) =>
         new Promise((resolve) => setTimeout(resolve, milliseconds))),
+    options.onProgress ? () => emitProgress() : undefined,
   );
   const seed = options.seed ?? 1;
   const baseFetch =
@@ -367,6 +404,7 @@ export async function runSimulation(
       metrics: createMetrics(),
       store: createMemoryStore(),
       requestLog: [],
+      inFlightRequestIds: new Set<string>(),
       timeline: [],
       pageViews: [],
       requestNumber: 0,
@@ -376,18 +414,80 @@ export async function runSimulation(
       samples: [],
       predictorState: initialPredictorState(),
       risk: "LOW",
+      riskReason: "Waiting for the first network probe.",
       latestSample: null,
       queueFlushTriggered: false,
       highRiskAtMs: null,
       ordersSaved: 0,
       ordersLost: 0,
       finalOrderStatus: null,
+      checkoutStatus: "Pending",
       timeToUsable: null,
       probeIntervalMs:
         probePolicy === "fast"
           ? QUICK_PROBE_INTERVAL_MS
           : NORMAL_PROBE_INTERVAL_MS,
     };
+  }
+
+  function getTileStatus(
+    side: SideState,
+    product: SimulationProduct,
+  ): SimulationTileStatus {
+    const imageRequests = side.requestLog.filter(
+      ({ url }) => url === product.hdImage || url === product.liteImage,
+    );
+    if (
+      imageRequests.some(({ requestId }) =>
+        side.inFlightRequestIds.has(requestId),
+      )
+    ) {
+      return "Loading";
+    }
+
+    const loadedImage = imageRequests
+      .filter(({ requestId, failed }) =>
+        !failed && !side.inFlightRequestIds.has(requestId),
+      )
+      .sort((left, right) => right.completedAtMs - left.completedAtMs)[0];
+    if (loadedImage) {
+      return loadedImage.url === product.liteImage ? "Lite loaded" : "HD loaded";
+    }
+    return imageRequests.length > 0 ? "Failed" : "Loading";
+  }
+
+  function getProgressSide(side: SideState): SimulationProgressSide {
+    const requests = side.requestLog;
+    return {
+      requests: requests.length,
+      failedUserRequests: requests.filter(
+        ({ tag, failed }) => tag === "user" && failed,
+      ).length,
+      bytesExcludingProbes: requests.reduce(
+        (sum, request) =>
+          sum + (request.tag === "probe" ? 0 : request.bytes),
+        0,
+      ),
+      probeRequests: requests.filter(({ tag }) => tag === "probe").length,
+      products: scenario.products.map((product) => ({
+        id: product.id,
+        status: getTileStatus(side, product),
+      })),
+      orderStatus: side.checkoutStatus,
+      risk: side.risk,
+      riskReason: side.riskReason,
+      highRiskAtMs: side.highRiskAtMs,
+    };
+  }
+
+  function emitProgress(): void {
+    options.onProgress?.({
+      elapsedMs: clock.elapsed(),
+      durationMs: scenario.durationMs,
+      networkState: getCondition(clock.elapsed()).state,
+      standard: getProgressSide(sides.standard),
+      pro: getProgressSide(sides.pro),
+    });
   }
 
   function trackTask(task: Promise<void>): void {
@@ -451,6 +551,8 @@ export async function runSimulation(
       pollPaused: side.pollPaused,
     };
     side.requestLog.push(record);
+    side.inFlightRequestIds.add(record.requestId);
+    emitProgress();
     const headers = new Headers(init.headers);
     headers.set("X-Request-ID", record.requestId);
     headers.set("X-Request-Tag", tag);
@@ -463,10 +565,14 @@ export async function runSimulation(
       record.completedAtMs = clock.elapsed();
       record.bytes = (await response.clone().arrayBuffer()).byteLength;
       record.failed = !response.ok;
+      side.inFlightRequestIds.delete(record.requestId);
+      emitProgress();
       return response;
     } catch (error) {
       record.completedAtMs = clock.elapsed();
       record.failed = true;
+      side.inFlightRequestIds.delete(record.requestId);
+      emitProgress();
       throw error;
     }
   }
@@ -576,6 +682,7 @@ export async function runSimulation(
     );
     side.predictorState = prediction.next;
     side.risk = prediction.risk;
+    side.riskReason = prediction.reason;
 
     if (side.risk === "HIGH" && side.highRiskAtMs === null) {
       side.highRiskAtMs = clock.elapsed();
@@ -636,6 +743,7 @@ export async function runSimulation(
           latencyMs: sample,
           risk: side.risk,
         });
+        emitProgress();
         return sample;
       })
       .catch(() => {
@@ -652,6 +760,7 @@ export async function runSimulation(
           latencyMs: null,
           risk: side.risk,
         });
+        emitProgress();
         return null;
       })
       .finally(() => timeoutController.abort());
@@ -664,7 +773,19 @@ export async function runSimulation(
         getCondition(sampledAt).state !== "OFFLINE";
       if (onlineAgain && side.queue && !side.queueFlushTriggered) {
         side.queueFlushTriggered = true;
-        return side.queue.flush();
+        return side.queue.flush().then(async () => {
+          const orders = await side.queue?.list();
+          const order = orders?.find(({ orderId }) => orderId === "sim-pro-order");
+          side.checkoutStatus =
+            order?.status === "synced"
+              ? "Synced"
+              : order?.status === "queued"
+                ? "Saved offline"
+                : order?.status === "failed"
+                  ? "LOST"
+                  : side.checkoutStatus;
+          emitProgress();
+        });
       }
     });
   }
@@ -691,12 +812,16 @@ export async function runSimulation(
         if (response.status < 500 || attempt === 1) {
           side.finalOrderStatus = response.ok ? "confirmed" : "lost";
           side.ordersLost = response.ok ? 0 : 1;
+          side.checkoutStatus = response.ok ? "Synced" : "LOST";
+          emitProgress();
           return;
         }
       } catch {
         if (attempt === 1) {
           side.finalOrderStatus = "lost";
           side.ordersLost = 1;
+          side.checkoutStatus = "LOST";
+          emitProgress();
           return;
         }
       }
@@ -763,6 +888,13 @@ export async function runSimulation(
         if (result.kind === "queued" || result.kind === "synced") {
           side.ordersSaved = 1;
         }
+        side.checkoutStatus =
+          result.kind === "queued"
+            ? "Saved offline"
+            : result.kind === "synced"
+              ? "Synced"
+              : "LOST";
+        emitProgress();
       });
     trackTask(checkoutTask);
   }
@@ -877,6 +1009,15 @@ export async function runSimulation(
   sides.pro.ordersSaved =
     proOrder && proOrder.status !== "failed" ? 1 : 0;
   sides.pro.ordersLost = proOrder?.status === "failed" ? 1 : 0;
+  sides.pro.checkoutStatus =
+    proOrder?.status === "synced"
+      ? "Synced"
+      : proOrder?.status === "queued"
+        ? "Saved offline"
+        : proOrder?.status === "failed"
+          ? "LOST"
+          : sides.pro.checkoutStatus;
+  emitProgress();
 
   for (const side of Object.values(sides)) {
     side.timeline.sort((left, right) => left.tMs - right.tMs);

@@ -300,6 +300,29 @@ test("all requests have unique IDs and carry a valid tag", async () => {
   }
 });
 
+test("optional progress snapshots expose live network and side state", async () => {
+  const snapshots = [];
+  await runSimulation(
+    createOptions({
+      onProgress(snapshot) {
+        snapshots.push(snapshot);
+      },
+    }),
+  );
+
+  assert.ok(snapshots.length > 0);
+  assert.ok(snapshots.some(({ networkState }) => networkState === "OFFLINE"));
+  assert.ok(snapshots.some(({ pro }) => pro.risk === "HIGH"));
+  assert.ok(
+    snapshots.some(({ standard }) =>
+      standard.products.some(({ status }) => status === "HD loaded"),
+    ),
+  );
+  const finalSnapshot = snapshots[snapshots.length - 1];
+  assert.equal(finalSnapshot.standard.orderStatus, "LOST");
+  assert.equal(finalSnapshot.pro.orderStatus, "Synced");
+});
+
 test("capped failed-view times contribute to percentiles and remain separately counted", async () => {
   const result = await runPolicy("real");
   for (const side of [result.standard, result.pro]) {
