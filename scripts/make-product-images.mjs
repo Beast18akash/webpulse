@@ -21,7 +21,7 @@ const photoSources = {
   "power-bank":
     "https://www.pexels.com/photo/white-power-bank-and-blue-coated-wires-4072683/",
   "smart-watch":
-    "https://www.pexels.com/photo/smartwatch-on-leaf-in-lush-greenery-37735302/",
+    "https://commons.wikimedia.org/wiki/File:Huawei_Smartwatch_(Band_4).jpg",
   "basmati-rice":
     "https://www.pexels.com/photo/a-white-rice-on-a-wooden-spoons-7421198/",
   "whole-wheat-atta":
@@ -50,6 +50,7 @@ function escapeHtml(value) {
 await mkdir(outputDirectory, { recursive: true });
 
 const rows = [];
+const imageSizes = {};
 
 for (const product of products) {
   const originalPath = join(originalDirectory, `${product.id}.jpg`);
@@ -98,14 +99,24 @@ for (const product of products) {
     hdBytes: hdFile.size,
     liteBytes: liteFile.size,
   });
+  imageSizes[product.id] = {
+    hd: hdFile.size,
+    lite: liteFile.size,
+  };
 }
+
+await writeFile(
+  join(projectDirectory, "data", "image-sizes.json"),
+  `${JSON.stringify(imageSizes, null, 2)}\n`,
+  "utf8",
+);
 
 await mkdir(reportDirectory, { recursive: true });
 const reportRows = rows
   .map(
     (row) => `<tr>
       <td><img src="../public/products/${row.id}-hd.jpg" alt="${escapeHtml(row.name)}" width="160"><br>${escapeHtml(row.name)}</td>
-      <td><a href="${row.source}" target="_blank" rel="noreferrer">Pexels source</a></td>
+      <td><a href="${row.source}" target="_blank" rel="noreferrer">Photo source</a></td>
       <td>${formatKb(row.hdBytes)} KB</td>
       <td>${formatKb(row.liteBytes)} KB</td>
     </tr>`,
@@ -127,7 +138,7 @@ await writeFile(
 console.log("Product | Source | Original px | HD KB | Lite KB");
 for (const row of rows) {
   console.log(
-    `${row.id} | Pexels | ${row.width}x${row.height} | ${formatKb(row.hdBytes)} | ${formatKb(row.liteBytes)}`,
+    `${row.id} | ${row.source} | ${row.width}x${row.height} | ${formatKb(row.hdBytes)} | ${formatKb(row.liteBytes)}`,
   );
 }
 const totals = rows.reduce(
@@ -141,4 +152,5 @@ const totals = rows.reduce(
 console.log(
   `TOTAL | ${rows.length} photos | originals ${formatKb(totals.originalBytes)} KB | HD ${formatKb(totals.hdBytes)} KB | lite ${formatKb(totals.liteBytes)} KB`,
 );
+console.log("Wrote data/image-sizes.json");
 console.log("Wrote reports/photo-check.html");

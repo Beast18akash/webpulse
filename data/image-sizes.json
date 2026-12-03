@@ -1,0 +1,42 @@
+{
+  "smartphone": {
+    "hd": 13704,
+    "lite": 1848
+  },
+  "wireless-earbuds": {
+    "hd": 12430,
+    "lite": 1636
+  },
+  "bluetooth-speaker": {
+    "hd": 20734,
+    "lite": 1961
+  },
+  "power-bank": {
+    "hd": 26241,
+    "lite": 2757
+  },
+  "smart-watch": {
+    "hd": 26729,
+    "lite": 2409
+  },
+  "basmati-rice": {
+    "hd": 68884,
+    "lite": 4246
+  },
+  "whole-wheat-atta": {
+    "hd": 53045,
+    "lite": 4442
+  },
+  "sunflower-oil": {
+    "hd": 48668,
+    "lite": 4620
+  },
+  "assam-tea": {
+    "hd": 52218,
+    "lite": 4106
+  },
+  "digestive-biscuits": {
+    "hd": 51820,
+    "lite": 4810
+  }
+}

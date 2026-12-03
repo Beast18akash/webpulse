@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import imageSizes from "../data/image-sizes.json";
 import {
   CartesianGrid,
   Line,
@@ -50,6 +51,15 @@ type ProgressSide = SimulationProgressSide | null;
 
 const SIMULATOR_SEED = 20_261_202;
 const SIMULATION_DURATION_MS = 15_000;
+const IMAGE_SIZE_ENTRIES = new Map(Object.entries(imageSizes));
+const TOTAL_HD_IMAGE_BYTES = Object.values(imageSizes).reduce(
+  (total, sizes) => total + sizes.hd,
+  0,
+);
+const TOTAL_LITE_IMAGE_BYTES = Object.values(imageSizes).reduce(
+  (total, sizes) => total + sizes.lite,
+  0,
+);
 
 const TILE_STATUS_CLASSES: Record<SimulationTileStatus | "Not started", string> = {
   "HD loaded": "bg-blue-100 text-blue-950",
@@ -91,7 +101,17 @@ function createSyntheticFetch() {
     } else if (url.pathname.startsWith("/product/")) {
       size = 256;
     } else if (url.pathname.startsWith("/products/")) {
-      size = url.pathname.includes("-lite.") ? 8000 : 150_000;
+      const imagePath = /^\/products\/([^/]+)-(hd|lite)\.jpg$/.exec(
+        url.pathname,
+      );
+      if (!imagePath) {
+        throw new Error(`Unknown simulator image path: ${url.pathname}`);
+      }
+      const productSizes = IMAGE_SIZE_ENTRIES.get(imagePath[1]);
+      if (!productSizes) {
+        throw new Error(`Missing simulator image sizes for ${imagePath[1]}`);
+      }
+      size = productSizes[imagePath[2] === "lite" ? "lite" : "hd"];
     } else {
       size = 0;
     }
@@ -727,8 +747,10 @@ export default function SimulatorArena({ products }: SimulatorArenaProps) {
       >
         <h2 className="font-bold text-stone-950">Assumptions</h2>
         <p>
-          Synthetic response bodies: HD image 150,000 bytes; lite image 8,000
-          bytes; products JSON 2,657 bytes; product page 256 bytes; checkout
+          Image response bodies use the real project photo file sizes (total HD{" "}
+          {formatBytes(TOTAL_HD_IMAGE_BYTES)}; total lite{" "}
+          {formatBytes(TOTAL_LITE_IMAGE_BYTES)}). Other synthetic response
+          bodies: products JSON 2,657 bytes; product page 256 bytes; checkout
           confirmation 100 bytes. The seed and simulated scenario are fixed.
         </p>
       </aside>
