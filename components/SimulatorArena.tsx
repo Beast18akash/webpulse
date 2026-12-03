@@ -615,9 +615,10 @@ function ResultsSection({ result }: { result: SimulationResult }) {
             <span className="inline-flex items-center gap-2">
               <span
                 aria-hidden="true"
-                className="h-0.5 w-6 shrink-0 border-t-2 border-dotted border-red-800"
+                className="h-3 w-3 shrink-0 rounded-sm border border-red-800 bg-red-200"
               />
-              Offline starts at {formatMs(offlineWindow.startMs)}
+              Offline {formatMs(offlineWindow.startMs)} to{" "}
+              {formatMs(offlineWindow.endMs)}
             </span>
           )}
         </div>
@@ -633,8 +634,8 @@ function ResultsSection({ result }: { result: SimulationResult }) {
       </section>
 
       <p className="text-sm leading-6 text-stone-800">
-        Simulated network, fixed seed, assumed image sizes. Real DevTools
-        throttling results are in the README.
+        Simulated network and fixed seed. Image sizes are the real sizes of this
+        project&apos;s photos. Real DevTools throttling results are in the README.
       </p>
     </section>
   );
