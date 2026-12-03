@@ -5,7 +5,7 @@ It can reduce image sizes, pause background work, and save eligible checkout ord
 
 **Problem statement:** SNH-WD-04 WebPulse — Predict short-term connectivity drops before they happen and adapt the application.
 
-**Registration ID:** [YOUR REGISTRATION ID]
+**Registration ID:** SNH-6LFLP4ZG
 
 ## Live links
 
