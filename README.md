@@ -77,7 +77,7 @@ When a new queue instance flushes, a stored order left in `sending` is returned 
 | **C. Chrome DevTools — idle on Slow 4G** | Over about 2 minutes: Standard transferred 21.8 kB while polling every 5 seconds; Pro transferred 6.8 kB with polling paused and small probes. (single run, approximate) |
 | **D. Chrome DevTools — first visit on Slow 4G** | Standard transferred 759 kB and was ready in 1.7 s; Pro transferred 873 kB (about 15% more) and was ready in 2.9 s. (single run, approximate) Pro uses extra data and time to save pages and lite images for later. |
 | **E. Chrome DevTools — Offline** | The Pro banner reached HIGH in under 1 s; recovery to LOW took about 9 s because recovery requires three good readings. (single run, approximate) |
-| **F. Automated checks and accessibility** | Pro mobile Lighthouse accessibility score: 100. Automated tests passing: 87. (single run, approximate) |
+| **F. Automated checks and accessibility** | Pro mobile Lighthouse accessibility score: 100 (measured on Dec 3, 2026). Automated tests passing: 87. |
 
 These are individual measurements, not a guarantee of results on every device or connection.
 
@@ -102,7 +102,7 @@ These are individual measurements, not a guarantee of results on every device or
 
 ## Tech stack and how to run on Windows
 
-The project uses Next.js, React, TypeScript, Tailwind CSS, and Recharts. The queue uses `idb-keyval`. The exact required Node.js version is **TODO**; `package.json` does not pin one.
+The project uses Next.js, React, TypeScript, Tailwind CSS, and Recharts. The queue uses `idb-keyval`. Developed and tested with Node.js v24.18.1 on Windows.
 
 In PowerShell, from the repository root:
 
@@ -143,13 +143,3 @@ Both Vercel deployments use this same repository. Create two Vercel projects fro
 Product photos are from Pexels and Wikimedia Commons. See [`CREDITS.md`](CREDITS.md) for source pages, photographers, and licences.
 
 Built with AI coding assistants (GitHub Copilot, Claude, Gemini); I designed, tested and can explain every part.
-
-## README completion report
-
-Sections included: Title and registration, Live links, What it does, How it works, The predictor, Offline orders, Results, Honest limitations, Scalability and next steps, Tech stack and how to run on Windows, Credits.
-
-TODO items left:
-
-- Replace `[YOUR REGISTRATION ID]` with the assigned registration ID.
-- Add the demo video link.
-- Confirm and document the supported Node.js version; `package.json` currently does not specify it.
