@@ -84,6 +84,7 @@ These are individual measurements, not a guarantee of results on every device or
 ## Honest limitations
 
 - Checkout confirmations are stored in server memory and are mocked. Serverless instances do not share that memory.
+- `/api/checkout` keeps order IDs in an in-memory Map, which gives demo-level idempotency on a warm serverless instance. In production it would be backed by a database with a unique constraint on the order ID (for example PostgreSQL: `INSERT ... ON CONFLICT (order_id) DO NOTHING`).
 - A first visit costs extra data and takes about 1 second longer in the measured run.
 - Offline page use needs at least one earlier online visit so the service worker can save content.
 - If the signal collapses very quickly, Pro can still fail some page views.

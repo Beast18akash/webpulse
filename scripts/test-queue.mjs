@@ -341,6 +341,33 @@ test("orders older than 48 hours require confirmation and can be discarded", asy
   assert.deepEqual(await queue.list(), []);
 });
 
+test("confirmed orders older than 48 hours flush to synced", async () => {
+  const store = createMemoryStore();
+  let sends = 0;
+  const now = 48 * 60 * 60 * 1000 + 5000;
+  const queue = makeQueue({
+    store,
+    now: () => now,
+    sendFn: async () => {
+      sends += 1;
+      return successfulResponse();
+    },
+  });
+  await queue.enqueue(newOrder("confirmed-old", 1000));
+
+  await queue.flush();
+  assert.equal((await queue.list())[0].status, "needs-confirmation");
+
+  assert.equal(await queue.confirm("confirmed-old"), true);
+  assert.equal((await queue.list())[0].confirmed, true);
+  await queue.flush();
+
+  const order = (await queue.list())[0];
+  assert.equal(sends, 1);
+  assert.equal(order.status, "synced");
+  assert.equal(order.confirmed, true);
+});
+
 test("a new queue instance over the same store sees persisted orders", async () => {
   const store = createMemoryStore();
   const firstQueue = makeQueue({ store, now: () => 1234 });
@@ -421,7 +448,7 @@ test("the periodic ping check skips an empty queue", async () => {
   detach();
 });
 
-test("flush skips silently when Web Locks are unavailable", async () => {
+test("flush syncs queued orders when locks is null", async () => {
   let sends = 0;
   const queue = makeQueue({
     store: createMemoryStore(),
@@ -435,8 +462,8 @@ test("flush skips silently when Web Locks are unavailable", async () => {
 
   await queue.flush();
 
-  assert.equal(sends, 0);
-  assert.equal((await queue.list())[0].status, "queued");
+  assert.equal(sends, 1);
+  assert.equal((await queue.list())[0].status, "synced");
 });
 
 test("flush runs only when the optional cross-tab lock is granted", async () => {

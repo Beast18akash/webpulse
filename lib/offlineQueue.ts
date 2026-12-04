@@ -12,6 +12,7 @@ export type OfflineOrder = {
   createdAt: number;
   status: OrderStatus;
   attempts: number;
+  confirmed?: boolean;
   lastError?: string;
   syncedAt?: number;
 };
@@ -435,7 +436,10 @@ export function createOfflineQueue(
       (order) => order.status === "queued",
     );
     for (const order of queuedOrders) {
-      if (now() - order.createdAt > ORDER_MAX_AGE_MS) {
+      if (
+        order.confirmed !== true &&
+        now() - order.createdAt > ORDER_MAX_AGE_MS
+      ) {
         await saveOrder({ ...order, status: "needs-confirmation" });
         continue;
       }
@@ -458,7 +462,7 @@ export function createOfflineQueue(
             await flushQueued();
           }
         })
-      : Promise.resolve();
+      : flushQueued();
     flushPromise = Promise.resolve(flushWork).finally(() => {
       flushPromise = null;
     });
@@ -470,7 +474,12 @@ export function createOfflineQueue(
     if (!order || order.status !== "needs-confirmation") {
       return false;
     }
-    await saveOrder({ ...order, status: "queued", lastError: undefined });
+    await saveOrder({
+      ...order,
+      status: "queued",
+      confirmed: true,
+      lastError: undefined,
+    });
     return true;
   }
 
