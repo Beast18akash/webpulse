@@ -1,4 +1,4 @@
-# PulseCart: a shopping app that senses a bad network before it hits
+# WebPulse: a shopping app that senses a bad network before it hits
 
 PulseCart watches connection quality and prepares the store before a drop gets worse.
 It can reduce image sizes, pause background work, and save eligible checkout orders offline.
