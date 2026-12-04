@@ -1,6 +1,6 @@
 # WebPulse: a shopping app that senses a bad network before it hits
 
-PulseCart watches connection quality and prepares the store before a drop gets worse.
+WebPulse watches connection quality and prepares the store before a drop gets worse.
 It can reduce image sizes, pause background work, and save eligible checkout orders offline.
 
 **Problem statement:** SNH-WD-04 WebPulse — Predict short-term connectivity drops before they happen and adapt the application.
