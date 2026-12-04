@@ -33,14 +33,14 @@ function Sparkline({ samples }: { samples: Array<number | null> }) {
   return (
     <svg
       aria-label="Recent latency trend"
-      className="h-8 w-24 shrink-0 overflow-visible"
+      className="h-8 w-24 shrink-0 overflow-visible text-indigo-700"
       role="img"
       viewBox="0 0 100 32"
     >
       <line
         stroke="currentColor"
-        strokeOpacity="0.15"
-        strokeWidth="1"
+        strokeOpacity="0.3"
+        strokeWidth="1.5"
         x1="0"
         x2="100"
         y1="30"
@@ -53,7 +53,7 @@ function Sparkline({ samples }: { samples: Array<number | null> }) {
           stroke="currentColor"
           strokeLinecap="round"
           strokeLinejoin="round"
-          strokeWidth="2.5"
+          strokeWidth="3"
         />
       )}
     </svg>
@@ -71,6 +71,7 @@ function ActiveNetworkHudBanner() {
   const connectionLabel =
     state.connection?.effectiveType?.toUpperCase() ?? "Unavailable";
   const actions = [...resourceState.actions].reverse();
+  const [showAllActions, setShowAllActions] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -140,7 +141,7 @@ function ActiveNetworkHudBanner() {
           </div>
 
           <div className="flex items-center justify-between gap-4 sm:justify-end">
-            <div className="text-right">
+            <div className="text-left">
               <p className="text-[10px] font-medium uppercase tracking-wide text-stone-500">
                 Latest latency
               </p>
@@ -164,13 +165,28 @@ function ActiveNetworkHudBanner() {
         <div className="mt-2 border-t border-stone-100 pt-2 text-[11px]">
           <span className="font-semibold text-stone-500">Actions taken</span>
           {actions.length > 0 ? (
-            <ul className="mt-1 flex flex-col gap-1">
-              {actions.map((action) => (
-                <li className="text-stone-700" key={action.id}>
-                  {action.label}: {action.reason}
-                </li>
-              ))}
-            </ul>
+            <>
+              <ul className="mt-1 flex flex-col gap-1.5">
+                {(showAllActions ? actions : actions.slice(0, 2)).map((action) => (
+                  <li
+                    className="border-l-2 border-indigo-300 pl-2 text-stone-700"
+                    key={action.id}
+                  >
+                    {action.label}: {action.reason}
+                  </li>
+                ))}
+              </ul>
+              {actions.length > 2 && (
+                <button
+                  aria-expanded={showAllActions}
+                  className="mt-1 rounded px-1 py-0.5 font-semibold text-indigo-800 underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700"
+                  onClick={() => setShowAllActions((visible) => !visible)}
+                  type="button"
+                >
+                  {showAllActions ? "Show less" : `Show all (${actions.length})`}
+                </button>
+              )}
+            </>
           ) : (
             <p className="mt-1 text-stone-600">None yet</p>
           )}

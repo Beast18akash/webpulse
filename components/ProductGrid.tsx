@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useCart } from "@/components/CartProvider";
 import { SMART_MODE } from "@/lib/config";
 import type { Product } from "@/lib/products";
@@ -34,15 +34,98 @@ export function ProductImage({
     : product.hdImage;
 
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      alt={product.name}
-      className={className}
-      height={600}
-      loading="lazy"
-      src={image}
-      width={800}
-    />
+    <span className="relative block">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        alt={product.name}
+        className={className}
+        height={600}
+        loading="lazy"
+        src={image}
+        width={800}
+      />
+      {SMART_MODE && resourceState.liteImages && (
+        <span className="absolute right-2 top-2 rounded-md bg-indigo-950 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-white shadow-sm">
+          Lite
+        </span>
+      )}
+    </span>
+  );
+}
+
+function ProductCard({
+  product,
+  add,
+}: {
+  product: Product;
+  add: (id: string) => void;
+}) {
+  const [added, setAdded] = useState(false);
+  const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(
+    () => () => {
+      if (feedbackTimer.current !== null) {
+        clearTimeout(feedbackTimer.current);
+      }
+    },
+    [],
+  );
+
+  function handleAdd() {
+    add(product.id);
+    setAdded(true);
+    if (feedbackTimer.current !== null) {
+      clearTimeout(feedbackTimer.current);
+    }
+    feedbackTimer.current = setTimeout(() => {
+      setAdded(false);
+      feedbackTimer.current = null;
+    }, 1200);
+  }
+
+  return (
+    <article
+      className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
+      key={product.id}
+    >
+      <Link
+        aria-label={`View ${product.name}`}
+        className="block overflow-hidden bg-stone-100"
+        href={`/product/${product.id}`}
+      >
+        <ProductImage
+          className="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
+          product={product}
+        />
+      </Link>
+      <div className="flex flex-1 flex-col p-3 sm:p-4">
+        <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-indigo-700 sm:text-xs">
+          {product.category}
+        </p>
+        <Link
+          className="mt-1 line-clamp-2 min-h-10 text-sm font-semibold leading-5 text-stone-900 hover:text-indigo-700 sm:min-h-12 sm:text-base"
+          href={`/product/${product.id}`}
+        >
+          {product.name}
+        </Link>
+        <p className="mt-2 text-base font-bold text-stone-900 sm:text-lg">
+          {inr.format(product.price)}
+        </p>
+        <button
+          aria-label={`Add to cart: ${product.name}`}
+          className={`mt-3 min-h-10 w-full rounded-xl px-2 text-xs font-semibold transition active:scale-[0.98] sm:text-sm ${
+            added
+              ? "bg-emerald-100 text-emerald-900"
+              : "bg-stone-900 text-white hover:bg-indigo-700"
+          }`}
+          onClick={handleAdd}
+          type="button"
+        >
+          {added ? "Added ✓" : "Add to cart"}
+        </button>
+      </div>
+    </article>
   );
 }
 
@@ -91,43 +174,7 @@ export function ProductGrid({ products }: { products: Product[] }) {
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4">
             {products.map((product) => (
-              <article
-                className="group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
-                key={product.id}
-              >
-                <Link
-                  aria-label={`View ${product.name}`}
-                  className="block overflow-hidden bg-stone-100"
-                  href={`/product/${product.id}`}
-                >
-                  <ProductImage
-                    className="aspect-[4/3] w-full object-cover transition duration-300 group-hover:scale-[1.03]"
-                    product={product}
-                  />
-                </Link>
-                <div className="flex flex-1 flex-col p-3 sm:p-4">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-indigo-700 sm:text-xs">
-                    {product.category}
-                  </p>
-                  <Link
-                    className="mt-1 line-clamp-2 min-h-10 text-sm font-semibold leading-5 text-stone-900 hover:text-indigo-700 sm:min-h-12 sm:text-base"
-                    href={`/product/${product.id}`}
-                  >
-                    {product.name}
-                  </Link>
-                  <p className="mt-2 text-base font-bold text-stone-900 sm:text-lg">
-                    {inr.format(product.price)}
-                  </p>
-                  <button
-                    aria-label={`Add to cart: ${product.name}`}
-                    className="mt-3 min-h-10 w-full rounded-xl bg-stone-900 px-2 text-xs font-semibold text-white transition hover:bg-indigo-700 active:scale-[0.98] sm:text-sm"
-                    onClick={() => add(product.id)}
-                    type="button"
-                  >
-                    Add to cart
-                  </button>
-                </div>
-              </article>
+              <ProductCard add={add} key={product.id} product={product} />
             ))}
           </div>
         )}

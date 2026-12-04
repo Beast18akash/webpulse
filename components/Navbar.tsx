@@ -34,7 +34,7 @@ export function Navbar() {
               {buildName}
             </span>
             <Link
-              className="hidden text-sm font-medium text-stone-600 hover:text-indigo-700 sm:inline"
+              className="hidden rounded-full border border-indigo-200 bg-white px-3 py-1.5 text-sm font-semibold text-indigo-800 transition hover:border-indigo-300 hover:bg-indigo-50 sm:inline-flex"
               href="/simulator"
             >
               Simulator
@@ -80,7 +80,10 @@ export function Navbar() {
           <span className="rounded-full bg-indigo-50 px-3 py-1 text-[11px] font-semibold text-indigo-700">
             {buildName}
           </span>
-          <Link className="text-xs font-medium text-stone-600" href="/simulator">
+          <Link
+            className="rounded-full border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-indigo-800 transition hover:border-indigo-300 hover:bg-indigo-50"
+            href="/simulator"
+          >
             Simulator
           </Link>
           <a className="text-xs font-medium text-stone-600" href={otherModeUrl}>

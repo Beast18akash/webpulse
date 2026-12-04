@@ -249,7 +249,17 @@ function SimulatorPanel({
       <div className="mt-4 rounded-xl border border-stone-200 p-3">
         <p className="text-sm font-semibold text-stone-800">
           Checkout order:{" "}
-          <span className="font-black text-stone-950">{orderStatus}</span>
+          <span
+            className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-bold ${
+              orderStatus === "LOST"
+                ? "border-red-200 bg-red-50 text-red-700"
+                : orderStatus === "Synced"
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-stone-300 bg-stone-100 text-stone-800"
+            }`}
+          >
+            {orderStatus}
+          </span>
         </p>
       </div>
 
@@ -550,9 +560,9 @@ function ResultsSection({ result }: { result: SimulationResult }) {
                 tickFormatter={(value: number) => `${value}s`}
               />
               <YAxis
-                width={48}
+                width={56}
                 tick={{ fill: "#292524", fontSize: 12 }}
-                tickFormatter={(value: number) => `${value} ms`}
+                tickFormatter={(value: number) => `${value}ms`}
               />
               {offlineWindow && (
                 <ReferenceArea
@@ -742,19 +752,21 @@ export default function SimulatorArena({ products }: SimulatorArenaProps) {
         </p>
       </div>
 
-      <aside
+      <details
         aria-label="Simulation assumptions"
         className="rounded-xl border border-stone-300 bg-stone-100 p-4 text-sm leading-6 text-stone-900"
       >
-        <h2 className="font-bold text-stone-950">Assumptions</h2>
-        <p>
+        <summary className="cursor-pointer font-bold text-stone-950 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-700">
+          Assumptions &amp; methodology
+        </summary>
+        <p className="mt-2">
           Image response bodies use the real project photo file sizes (total HD{" "}
           {formatBytes(TOTAL_HD_IMAGE_BYTES)}; total lite{" "}
           {formatBytes(TOTAL_LITE_IMAGE_BYTES)}). Other synthetic response
           bodies: products JSON 2,657 bytes; product page 256 bytes; checkout
           confirmation 100 bytes. The seed and simulated scenario are fixed.
         </p>
-      </aside>
+      </details>
 
       <TimelineStrip elapsedMs={elapsedMs} />
 

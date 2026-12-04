@@ -175,7 +175,10 @@ export function ProductPurchaseControls({ productId }: { productId: string }) {
         >
           −
         </button>
-        <span aria-live="polite" className="min-w-10 text-center font-medium">
+        <span
+          aria-live="polite"
+          className="min-w-10 text-center font-medium text-slate-900"
+        >
           {qty}
         </span>
         <button
